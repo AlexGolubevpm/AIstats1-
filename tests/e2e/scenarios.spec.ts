@@ -836,8 +836,11 @@ test("tasks: add a card in «Бэклог», fill it like a Notion page, drag it
   await expect(page).not.toHaveURL(/task=/);
   // Drag to «В работе».
   const card = page.locator("[data-column=BACKLOG] [data-task]", { hasText: "E2E поднять флор баннеров" });
+  // The board moves the card at once and saves it in the background (a server action POST): wait for the save before reloading.
+  const saved = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/tasks" && r.ok());
   await card.dragTo(page.locator("[data-column=IN_PROGRESS]"));
   await expect(page.locator("[data-column=IN_PROGRESS] [data-task]", { hasText: "E2E поднять флор баннеров" })).toBeVisible();
+  await saved;
   await page.reload();
   const inWork = page.locator("[data-column=IN_PROGRESS] [data-task]", { hasText: "E2E поднять флор баннеров" });
   await expect(inWork).toContainText("Выручка");
