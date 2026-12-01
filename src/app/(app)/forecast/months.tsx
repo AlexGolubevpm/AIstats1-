@@ -49,8 +49,9 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
   const prevLabel = prevMonth ? monthLabel(prevMonth) : "прошлый месяц";
   const prevMargin = selIdx > 0 ? months[selIdx - 1].margin : c?.margin ?? null;
   const selItems = sel ? f.items.filter((x) => x.months.includes(sel.month)) : [];
+  const carry = f.plan.mode === "carry";
   const lines: MonthLine[] = sel ? [
-    { key: "rotation", label: "Ротация ASG", defaultAmount: sel.defaults.rotation, value: sel.edited.rotation ? sel.rotation : null },
+    { key: "rotation", label: carry ? "Выручка (ротация и фикс-дилы)" : "Ротация ASG", defaultAmount: sel.defaults.rotation, value: sel.edited.rotation ? sel.rotation : null },
     { key: "traffic_cost", label: "Расход на трафик", defaultAmount: sel.defaults.trafficCost, value: sel.edited.trafficCost ? sel.trafficCost : null },
     ...sel.dealLines.map((d) => ({ key: `deal:${d.id}`, label: `${d.title}${d.draft ? " · черновик" : ""}`, deal: true, defaultAmount: d.defaultAmount, value: d.edited ? d.amount : null,
       sub: `${d.sites}${d.source === "contract" ? (d.estimate ? " · оценка по загрузкам сайтов" : " · по договору") : ` · как ${prevLabel}`}`,
@@ -64,8 +65,8 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
   return (
     <>
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 min-[1500px]:grid-cols-6">
-        <KpiCard label={`Выручка за ${months.length} мес.`} value={months.length ? total.revenue : null} format="money" color="#3B82F6" sub={`ротация ${growth(f.plan.revenueGrowth)}`} />
-        <KpiCard label="Расход на трафик и статьи" value={months.length ? total.cost : null} format="money" color="#F43F5E" tone="inverse" sub={`трафик ${growth(f.plan.costGrowth)}`} />
+        <KpiCard label={`Выручка за ${months.length} мес.`} value={months.length ? total.revenue : null} format="money" color="#3B82F6" sub={`${carry ? "выручка" : "ротация"} ${growth(f.plan.revenueGrowth)}`} />
+        <KpiCard label="Расход на трафик и статьи" value={months.length ? total.cost : null} format="money" color="#F43F5E" tone="inverse" sub={`${carry ? "маркетинг" : "трафик"} ${growth(f.plan.costGrowth)}`} />
         <KpiCard label="Опер. расходы" value={months.length ? total.opex : null} format="money" color="#94A3B8" sub={months.some((m) => m.opexCarried) ? "часть — по прошлому месяцу" : "как внесены"} />
         <KpiCard label="Маржа за горизонт" value={months.length ? total.margin : null} format="money" color="#16A34A" negativeFrame={total.margin < 0}
           sub={months.length ? `база ${money(total.base)} · дилы и статьи ${total.margin - total.base >= 0 ? "+" : "−"}${money(Math.abs(total.margin - total.base))}` : "после опер. расходов"} />
@@ -75,7 +76,9 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
       </div>
       {!f.pace.daysUsed && <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">Нет полных дней с данными за последние {f.lookback} дн. — темп не посчитать, месяцы вперёд пусты.</p>}
 
-      <Section title="Сценарий" sub={`Опора — ${c ? monthLabel(c.month) : "текущий месяц"} из ASG (факт + темп последних ${f.pace.daysUsed || f.lookback} дн.): ротация ${money(f.monthRate.rotation)}/день, расход на трафик ${money(f.monthRate.cost)}/день. Каждый следующий месяц по умолчанию — как предыдущий, рост ниже умножает его ставку. Прямые фикс-дилы — по договору, пока месяц их не поправит; черновики — только если включить`}>
+      <Section title="Сценарий" sub={carry
+        ? `От текущего месяца: ${c ? monthLabel(c.month) : "текущий месяц"} (факт + темп последних ${f.pace.daysUsed || f.lookback} дн.) — выручка ${c ? money(c.revenue - c.itemsRevenue) : "—"}, маркетинг ${c ? money(c.cost - c.itemsCost + c.itemsSaving) : "—"}. Каждый следующий месяц — предыдущий × рост: выручка целиком, с фикс-дилами; маркетинг — расход на трафик; опер. расходы остаются как внесены`
+        : `Опора — ${c ? monthLabel(c.month) : "текущий месяц"} из ASG (факт + темп последних ${f.pace.daysUsed || f.lookback} дн.): ротация ${money(f.monthRate.rotation)}/день, расход на трафик ${money(f.monthRate.cost)}/день. Каждый следующий месяц по умолчанию — как предыдущий, рост ниже умножает его ставку. Прямые фикс-дилы — по договору, пока месяц их не поправит; черновики — только если включить`}>
         <ScenarioForm plan={f.plan} />
       </Section>
 
@@ -97,8 +100,8 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
         <div className="-mx-5 mt-4 overflow-x-auto">
           <table className="num w-full text-[12px]" data-testid="forecast-months">
             <thead><tr className="border-b border-border text-xs text-muted">
-              <th className="h-8 pl-5 text-left font-medium">Месяц</th><th className={th}>Ротация</th><th className={th}>Фикс-дилы</th><th className={th}>Статьи</th>
-              <th className={th}>Выручка</th><th className={th}>Расход</th><th className={th}>Опер.</th><th className={th}>Маржа</th><th className={th} title="Только ASG по темпу: без фикс-дилов и плановых статей">Маржа базы</th><th className={th}>ROMI</th><th className={cn(th, "pr-5")}>Накоплено</th></tr></thead>
+              <th className="h-8 pl-5 text-left font-medium">Месяц</th><th className={th}>{carry ? "Ротация и дилы" : "Ротация"}</th><th className={th}>Фикс-дилы</th><th className={th}>Статьи</th>
+              <th className={th}>Выручка</th><th className={th}>{carry ? "Маркетинг" : "Расход"}</th><th className={th}>Опер.</th><th className={th}>Маржа</th><th className={th} title="Только ASG по темпу: без фикс-дилов и плановых статей">Маржа базы</th><th className={th}>ROMI</th><th className={cn(th, "pr-5")}>Накоплено</th></tr></thead>
             <tbody>
               {c && (
                 <tr className="h-8 border-b border-border/60" data-month={c.month}>
@@ -116,7 +119,7 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
                   <td className="pl-5 text-text"><Link href={href({ m: m.month })} className="hover:text-accent" scroll={false}>{monthLabel(m.month)}</Link>
                     {(m.edited.rotation || m.edited.trafficCost || m.dealLines.some((d) => d.edited)) && <span className="ml-1.5 inline-block size-1.5 rounded-full bg-accent align-middle" title="месяц поправлен вручную" data-edited />}</td>
                   <td className="text-right">{money(m.rotation)}</td>
-                  <td className="text-right">{m.deals ? money(m.deals) : "—"}{m.draftDeals > 0 && <span className="ml-1 text-[11px] text-faint" title="черновики дилов">{f.plan.includeDrafts ? "вкл. " : "+"}{money(m.draftDeals)} черн.</span>}</td>
+                  <td className="text-right">{m.deals ? money(m.deals) : carry ? <span className="text-faint" title="в режиме «От текущего месяца» дилы внутри выручки">в выручке</span> : "—"}{m.draftDeals > 0 && <span className="ml-1 text-[11px] text-faint" title="черновики дилов">{f.plan.includeDrafts ? "вкл. " : "+"}{money(m.draftDeals)} черн.</span>}</td>
                   <td className="text-right">{m.itemsRevenue || m.itemsCost || m.itemsSaving ? money(net(m)) : "—"}</td>
                   <td className="text-right text-text">{money(m.revenue)}</td><td className="text-right">{money(m.cost)}</td>
                   <td className="text-right">{money(m.opex)}{m.opexCarried && <span className="ml-1 text-[11px] text-faint" title="на этот месяц ничего не внесено — повтор последнего месяца с записями">*</span>}</td>
@@ -228,7 +231,7 @@ export function MonthsView({ f, sites, dealOpts, selected, opex, opexFrom, href,
               </div>
             </div>
             <dl className="num h-fit space-y-2 rounded-lg border border-border p-4 text-sm" data-testid="plan-month-total">
-              {([["Ротация ASG", sel.rotation], ["Фикс-дилы", sel.deals + (f.plan.includeDrafts ? sel.draftDeals : 0)], ["Статьи", net(sel)], ["Выручка", sel.revenue], ["Расход", -sel.cost], ["Опер. расходы", -sel.opex]] as const).map(([k, v]) => (
+              {([[carry ? "Ротация и дилы" : "Ротация ASG", sel.rotation], ["Фикс-дилы", sel.deals + (f.plan.includeDrafts ? sel.draftDeals : 0)], ["Статьи", net(sel)], ["Выручка", sel.revenue], ["Расход", -sel.cost], ["Опер. расходы", -sel.opex]] as const).map(([k, v]) => (
                 <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd>{money(v)}</dd></div>
               ))}
               <div className="flex justify-between gap-3 border-t border-border pt-2 font-semibold"><dt>Маржа</dt><dd className={sel.margin < 0 ? "text-negative" : ""}>{money(sel.margin)}</dd></div>

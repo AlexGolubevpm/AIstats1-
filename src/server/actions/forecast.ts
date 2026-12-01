@@ -11,14 +11,14 @@ const touched = () => revalidatePath("/forecast");
 /** A percentage typed by a person ("5", "-2,5", "") as a fraction. */
 const pct = (f: FormData, k: string) => { const v = Number(money(f, k).replace("%", "") || "0"); return Number.isFinite(v) ? v / 100 : NaN; };
 
-/** «Сценарий»: growth of the rotation and of the traffic cost per month, drafts in or out, the horizon. */
+/** «Сценарий»: the mode, growth of the revenue (rotation) and of the traffic cost per month, drafts in or out, the horizon. */
 export async function saveForecastPlanAction(_: ActionResult, f: FormData): Promise<ActionResult> {
   await requireSession();
   const revenueGrowth = pct(f, "revenueGrowth"), costGrowth = pct(f, "costGrowth");
   if (!Number.isFinite(revenueGrowth) || revenueGrowth < -0.5 || revenueGrowth > 1) return { error: "Рост — число процентов в месяц, от −50 до 100", field: "revenueGrowth" };
   if (!Number.isFinite(costGrowth) || costGrowth < -0.5 || costGrowth > 1) return { error: "Рост — число процентов в месяц, от −50 до 100", field: "costGrowth" };
   return guarded(async () => {
-    await saveForecastPlan(db, { horizon: parseHorizon(str(f, "horizon")), revenueGrowth, costGrowth, includeDrafts: f.get("includeDrafts") === "1" });
+    await saveForecastPlan(db, { horizon: parseHorizon(str(f, "horizon")), revenueGrowth, costGrowth, includeDrafts: f.get("includeDrafts") === "1", mode: str(f, "mode") === "carry" ? "carry" : "rate" });
     touched();
     return { ok: true, message: "Сценарий сохранён" };
   });

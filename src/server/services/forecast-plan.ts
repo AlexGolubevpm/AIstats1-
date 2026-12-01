@@ -1,19 +1,20 @@
 // The plan for the months ahead (ADR 0020): the scenario (growth per month, drafts in or out, horizon)
 // and planned lines of future months. Read by /forecast «На месяцы вперёд» and MCP get_forecast.
 import type { PrismaClient } from "@/generated/prisma/client";
-import { parseHorizon, type Horizon, type PlanScenario } from "@/lib/forecast";
+import { parseHorizon, type Horizon, type PlanMode, type PlanScenario } from "@/lib/forecast";
 import { RuleError, parseDecimal } from "@/server/domain/errors";
 
 export const PLAN_KEY = "forecast_plan";
-export interface ForecastPlan extends PlanScenario { horizon: Horizon }
-export const DEFAULT_FORECAST_PLAN: ForecastPlan = { horizon: 6, revenueGrowth: 0, costGrowth: 0, includeDrafts: false };
+export interface ForecastPlan extends PlanScenario { horizon: Horizon; mode: PlanMode }
+export const DEFAULT_FORECAST_PLAN: ForecastPlan = { horizon: 6, revenueGrowth: 0, costGrowth: 0, includeDrafts: false, mode: "rate" };
 
 /** Growth is stored as a fraction per month; anything outside −50…+100% is a typo, not a plan. */
 const growth = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? Math.min(1, Math.max(-0.5, x)) : 0; };
 
 export function normalizeForecastPlan(raw: unknown): ForecastPlan {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  return { horizon: parseHorizon(r.horizon as number, DEFAULT_FORECAST_PLAN.horizon), revenueGrowth: growth(r.revenueGrowth), costGrowth: growth(r.costGrowth), includeDrafts: r.includeDrafts === true };
+  return { horizon: parseHorizon(r.horizon as number, DEFAULT_FORECAST_PLAN.horizon), revenueGrowth: growth(r.revenueGrowth), costGrowth: growth(r.costGrowth), includeDrafts: r.includeDrafts === true,
+    mode: r.mode === "carry" ? "carry" : "rate" };
 }
 
 export async function readForecastPlan(db: PrismaClient): Promise<ForecastPlan> {

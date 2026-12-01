@@ -230,7 +230,8 @@ test("forecast: the month is drawn day by day, the pace switch changes the URL, 
   await expect(page.getByText(/Прогноз выручки|Выручка за месяц/).first()).toBeVisible();
   await page.getByRole("link", { name: "3 дн." }).click();
   await expect(page).toHaveURL(/n=3/);
-  await expect(page.locator("tr[data-kind=actual]").first()).toBeVisible();
+  // day by day: facts so far, the pace for the rest — on the 1st of a month there are no full days yet, only forecast rows
+  await expect(page.locator(new Date().getUTCDate() === 1 ? "tr[data-kind=forecast]" : "tr[data-kind=actual]").first()).toBeVisible();
   await expect(page.locator("tbody a[href^='/sites/']").first()).toBeVisible();
   await page.getByRole("link", { name: /^← / }).click();
   await expect(page).toHaveURL(/month=\d{4}-\d{2}/);
@@ -278,7 +279,24 @@ test("forecast months ahead: horizon, a planned line and a future deal land in t
   await expect(page.getByText("Сценарий сохранён")).toBeVisible();
   await page.reload();
   await expect(page.getByTestId("forecast-scenario").locator("input[name=revenueGrowth]")).toHaveValue("10");
-  await sc.locator("input[name=revenueGrowth]").fill("0"); // back to the default for other scenarios
+  // «От текущего месяца»: next month = this month's whole revenue × 1.1, marketing × 1.05.
+  await sc.getByTestId("forecast-mode").selectOption("carry");
+  await sc.locator("input[name=costGrowth]").fill("5");
+  await sc.getByRole("button", { name: "Сохранить сценарий" }).click();
+  await expect(page.getByText("Сценарий сохранён")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("forecast-mode")).toHaveValue("carry");
+  const usd = (t: string) => Number(t.replace(/[^\d.−-]/g, "").replace("−", "-"));
+  const cur = table.locator("tbody tr").first(), nxt = table.locator(`tr[data-month='${next}']`);
+  const curRevenue = usd(await cur.locator("td").nth(3).innerText()), curLines = usd(await cur.locator("td").nth(2).innerText()) || 0;
+  const nextRevenue = usd(await nxt.locator("td").nth(4).innerText()), nextLines = usd(await nxt.locator("td").nth(3).innerText()) || 0;
+  expect(nextRevenue - nextLines).toBeGreaterThan(0);
+  expect(Math.abs((nextRevenue - nextLines) - (curRevenue - curLines) * 1.1)).toBeLessThan(2); // money is shown rounded to dollars
+  await expect(nxt.locator("td").nth(2)).toHaveText("в выручке");
+  // back to the default for other scenarios
+  await sc.getByTestId("forecast-mode").selectOption("rate");
+  await sc.locator("input[name=revenueGrowth]").fill("0");
+  await sc.locator("input[name=costGrowth]").fill("0");
   await sc.getByRole("button", { name: "Сохранить сценарий" }).click();
   await expect(page.getByText("Сценарий сохранён")).toBeVisible();
 });
@@ -818,8 +836,11 @@ test("tasks: add a card in «Бэклог», fill it like a Notion page, drag it
   await expect(page).not.toHaveURL(/task=/);
   // Drag to «В работе».
   const card = page.locator("[data-column=BACKLOG] [data-task]", { hasText: "E2E поднять флор баннеров" });
+  // The board moves the card at once and saves it in the background (a server action POST): wait for the save before reloading.
+  const saved = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/tasks" && r.ok());
   await card.dragTo(page.locator("[data-column=IN_PROGRESS]"));
   await expect(page.locator("[data-column=IN_PROGRESS] [data-task]", { hasText: "E2E поднять флор баннеров" })).toBeVisible();
+  await saved;
   await page.reload();
   const inWork = page.locator("[data-column=IN_PROGRESS] [data-task]", { hasText: "E2E поднять флор баннеров" });
   await expect(inWork).toContainText("Выручка");

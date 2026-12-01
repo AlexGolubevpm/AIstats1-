@@ -11,7 +11,7 @@ import { PLAN_ITEM_KINDS, PLAN_ITEM_LABEL, type ForecastPlan } from "@/server/se
 
 const pctText = (v: number) => (v ? String(Math.round(v * 1000) / 10) : "");
 
-/** «Сценарий»: horizon, growth of the rotation and of the traffic cost per month, drafts in or out. */
+/** «Сценарий»: horizon, how the months are built, growth of the revenue and of the traffic cost (marketing) per month, drafts in or out. */
 export function ScenarioForm({ plan }: { plan: ForecastPlan }) {
   return (
     <div data-testid="forecast-scenario">
@@ -19,8 +19,14 @@ export function ScenarioForm({ plan }: { plan: ForecastPlan }) {
         <FormField name="horizon" label="Горизонт">
           <Select name="horizon" defaultValue={String(plan.horizon)} className="w-32">{HORIZONS.map((h) => <option key={h} value={h}>{h} мес.</option>)}</Select>
         </FormField>
-        <FormField name="revenueGrowth" label="Рост ротации, %/мес"><Input name="revenueGrowth" inputMode="decimal" defaultValue={pctText(plan.revenueGrowth)} placeholder="0" className="num w-28" /></FormField>
-        <FormField name="costGrowth" label="Рост расхода, %/мес"><Input name="costGrowth" inputMode="decimal" defaultValue={pctText(plan.costGrowth)} placeholder="0" className="num w-28" /></FormField>
+        <FormField name="mode" label="Как строить месяцы">
+          <Select name="mode" defaultValue={plan.mode} className="w-56" data-testid="forecast-mode">
+            <option value="carry">От текущего месяца (вся выручка)</option>
+            <option value="rate">По ставке в день (ротация, дилы по договорам)</option>
+          </Select>
+        </FormField>
+        <FormField name="revenueGrowth" label="Рост выручки, %/мес"><Input name="revenueGrowth" inputMode="decimal" defaultValue={pctText(plan.revenueGrowth)} placeholder="0" className="num w-28" /></FormField>
+        <FormField name="costGrowth" label="Рост маркетинга, %/мес"><Input name="costGrowth" inputMode="decimal" defaultValue={pctText(plan.costGrowth)} placeholder="0" className="num w-28" /></FormField>
         <label className="flex h-9 items-center gap-2 text-sm"><input type="checkbox" name="includeDrafts" value="1" defaultChecked={plan.includeDrafts} /> учитывать черновики дилов</label>
       </ActionForm>
     </div>

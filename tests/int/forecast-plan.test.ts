@@ -59,8 +59,8 @@ describe("months ahead (ADR 0020)", () => {
     expect(oct.draftDeals).toBeCloseTo(620, 6);
     const base = oct.revenue;
     expect(base).toBeCloseTo(oct.rotation + oct.deals, 6);
-    await saveForecastPlan(db, { horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: true });
-    expect(await readForecastPlan(db)).toEqual({ horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: true });
+    await saveForecastPlan(db, { horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: true, mode: "rate" });
+    expect(await readForecastPlan(db)).toEqual({ horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: true, mode: "rate" });
     const months = (await monthsForecast(TODAY, 7)).months;
     [oct] = months;
     expect(oct.rotation).toBeCloseTo(61 * 31 * 1.1, 6);
@@ -68,7 +68,7 @@ describe("months ahead (ADR 0020)", () => {
     expect(months[1].trafficCost).toBeCloseTo(51 * 30 * 1.05 ** 2, 6);
     expect(oct.revenue).toBeCloseTo(oct.rotation + oct.deals + 620, 6);
     // out-of-range growth is clamped, a broken setting falls back to the default
-    expect((await saveForecastPlan(db, { horizon: 12, revenueGrowth: 5, costGrowth: -3, includeDrafts: false })).revenueGrowth).toBe(1);
+    expect((await saveForecastPlan(db, { horizon: 12, revenueGrowth: 5, costGrowth: -3, includeDrafts: false, mode: "rate" })).revenueGrowth).toBe(1);
     await db.appSetting.update({ where: { key: "forecast_plan" }, data: { value: "{" } });
     expect((await readForecastPlan(db)).horizon).toBe(6);
   });
@@ -148,6 +148,28 @@ describe("months ahead (ADR 0020)", () => {
     expect(await savePlanMonth(db, "2026-10", { rotation: "3100" }, TODAY)).toBe(0); // the same figure is no change
     expect(await resetPlanMonth(db, "2026-10")).toBe(2);
     expect((await monthsForecast(TODAY, 7, 3)).months[0].rotation).toBeCloseTo(61 * 31, 6);
+  });
+
+  it("carry mode: the months ahead start from this month's whole revenue (deals in, its lines out) and traffic cost, +growth a month; the mode is saved and audited", async () => {
+    await flat("Starts 25th", "300", "2026-09-25");
+    await savePlanItem(db, { month: "2026-09", kind: "REVENUE", title: "New site", amount: "1000" }, undefined, TODAY);
+    await saveOpex(db, { month: "2026-09", title: "Servers", category: "HOSTING", amount: "500" });
+    await saveForecastPlan(db, { horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: false, mode: "carry" });
+    expect((await readForecastPlan(db)).mode).toBe("carry");
+    expect(await db.auditLog.count({ where: { entityId: "forecast_plan", after: { contains: "carry" } } })).toBe(1);
+    const f = await monthsForecast(TODAY, 7, 3);
+    const c = f.current!;
+    const baseRevenue = c.revenue - c.itemsRevenue; // the running and the upcoming deals in, September's line out
+    expect(c.itemsRevenue).toBe(1000);
+    const [oct, nov] = f.months;
+    expect(oct.revenue).toBeCloseTo(baseRevenue * 1.1, 6);
+    expect(nov.revenue).toBeCloseTo(baseRevenue * 1.21, 6);
+    expect(oct.trafficCost).toBeCloseTo((c.cost - c.itemsCost + c.itemsSaving) * 1.05, 6);
+    expect([oct.opex, nov.opex]).toEqual([500, 500]);
+    expect(oct.dealLines).toEqual([]);
+    // the old mode still reads its stored scenario
+    await saveForecastPlan(db, { horizon: 3, revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: false, mode: "rate" });
+    expect((await monthsForecast(TODAY, 7, 3)).months[0].dealLines.length).toBeGreaterThan(0);
   });
 
   it("copies the operating expenses of the last month that has them onto an empty month, once", async () => {
