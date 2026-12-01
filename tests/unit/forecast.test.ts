@@ -163,5 +163,38 @@ describe("«Что если»", () => {
     expect(rows.map((r) => r.marginWith)).toEqual([1000, 5000, 3500]);
     expect([rows[2].cumMargin, rows[2].cumWith]).toEqual([1500, 9500]);
   });
+
+describe("months ahead from the current month (carry mode, 2026-12-01)", () => {
+  const carry = { current: "2026-12", base: { rotation: 0, cost: 0 }, deals: [] as PlanDeal[], items: [] as { month: string; kind: "REVENUE" | "COST" | "SAVING"; amount: number }[],
+    scenario: { revenueGrowth: 0.1, costGrowth: 0.05, includeDrafts: false, mode: "carry" as const }, carryBase: { revenue: 24000, cost: 8000 } };
+
+  it("December's whole revenue +10% a month, marketing +5%, as month sums whatever the days; operating expenses stay", () => {
+    const [jan, feb, mar] = projectMonths({ ...carry, months: ["2027-01", "2027-02", "2027-03"], opexByMonth: { "2026-12": 12500 } });
+    expect(jan.revenue).toBeCloseTo(26400, 6);
+    expect(feb.revenue).toBeCloseTo(29040, 6); // February's 28 days change nothing
+    expect(mar.revenue).toBeCloseTo(24000 * 1.1 ** 3, 6);
+    expect([jan.trafficCost, feb.trafficCost]).toEqual([8000 * 1.05, 8000 * 1.05 ** 2].map((x) => expect.closeTo(x, 6)));
+    expect([jan.opex, feb.opex, jan.opexCarried]).toEqual([12500, 12500, true]);
+    expect(jan.margin).toBeCloseTo(26400 - 8400 - 12500, 6);
+    expect(jan).toMatchObject({ deals: 0, dealLines: [] }); // the deals are inside the revenue
+  });
+
+  it("an edited month sets its sum and the next ones grow from it; planned lines come on top; deals do not follow their terms", () => {
+    const deal: PlanDeal = { id: "d", title: "Flat", sites: "a", status: "ACTIVE", basis: "FLAT_DAILY", price: "100", billingPeriod: "MONTH", startsAt: "2026-01-01", endsAt: "2027-01-15" };
+    const [jan, feb] = projectMonths({ ...carry, months: ["2027-01", "2027-02"], opexByMonth: {}, deals: [deal],
+      overrides: { "2027-01": { rotation: 30000, traffic_cost: 9000 } }, items: [{ month: "2027-02", kind: "REVENUE", amount: 500 }, { month: "2027-02", kind: "COST", amount: 200 }] });
+    expect(jan).toMatchObject({ revenue: 30000, trafficCost: 9000, edited: { rotation: true, trafficCost: true } });
+    expect(jan.defaults.rotation).toBeCloseTo(26400, 6);
+    expect(feb.rotation).toBeCloseTo(33000, 6);
+    expect(feb.revenue).toBeCloseTo(33500, 6);
+    expect(feb.cost).toBeCloseTo(9450 + 200, 6);
+  });
+
+  it("the rate mode is unchanged: growth on the rotation per day, deals by contract", () => {
+    const [jan] = projectMonths({ ...carry, months: ["2027-01"], opexByMonth: {}, base: { rotation: 100, cost: 40 }, scenario: { ...carry.scenario, mode: "rate" } });
+    expect(jan.rotation).toBeCloseTo(100 * 1.1 * 31, 6);
+    expect(jan.trafficCost).toBeCloseTo(40 * 1.05 * 31, 6);
+  });
+});
 });
 

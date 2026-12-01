@@ -93,7 +93,13 @@ export function dealMonthAmount(deal: PlanDeal, month: string): number {
   return sum;
 }
 
-export interface PlanScenario { revenueGrowth: number; costGrowth: number; includeDrafts: boolean }
+/**
+ * How the months ahead are built. `rate` (ADR 0020): each line carries the month before it per day, the growth
+ * applies to the AdSpyglass rotation and the traffic cost, fix deals follow their contracts. `carry` (2026-12-01):
+ * the current month's whole revenue and traffic cost carry over as month sums, growing by the scenario each month.
+ */
+export type PlanMode = "rate" | "carry";
+export interface PlanScenario { revenueGrowth: number; costGrowth: number; includeDrafts: boolean; mode?: PlanMode }
 export type PlanItemKind = "REVENUE" | "COST" | "SAVING";
 
 /** The months a planned line applies to among `months`: its start month, or every month from it (up to `until`) when it repeats. */
@@ -142,7 +148,10 @@ export function projectMonths(i: {
   months: string[]; current: string; base: { rotation: number; cost: number }; scenario: PlanScenario;
   deals: PlanDeal[]; opexByMonth: Record<string, number>; items: { month: string; kind: PlanItemKind; amount: number }[];
   overrides?: MonthOverrides; cumStart?: number; cumBaseStart?: number;
+  /** `carry` mode: the current month's revenue (without its planned lines) and traffic cost, as month sums. */
+  carryBase?: { revenue: number; cost: number };
 }): PlanMonthRow[] {
+  if (i.scenario.mode === "carry" && i.carryBase) return carryMonths({ ...i, carryBase: i.carryBase });
   let cum = i.cumStart ?? 0, cumBase = i.cumBaseStart ?? 0;
   let rotRate = i.base.rotation, costRate = i.base.cost;
   const dealRate = new Map<string, number>();
@@ -183,6 +192,37 @@ export function projectMonths(i: {
   });
 }
 
+
+/**
+ * The `carry` mode (2026-12-01): the months ahead start from the current month's totals. Month k after it holds
+ * revenue = base × (1 + revenue growth)^k and traffic cost = base × (1 + cost growth)^k — month sums, whatever its
+ * days; fix deals are inside the revenue (their terms are not followed). Operating expenses as entered, else the
+ * last month that has any; planned lines on top. An edit of a month's revenue (`rotation`) or traffic cost sets its
+ * sum, and the next months grow from it.
+ */
+function carryMonths(i: Parameters<typeof projectMonths>[0] & { carryBase: { revenue: number; cost: number } }): PlanMonthRow[] {
+  let cum = i.cumStart ?? 0, cumBase = i.cumBaseStart ?? 0;
+  let rev = i.carryBase.revenue, traffic = i.carryBase.cost;
+  const known = Object.keys(i.opexByMonth).filter((m) => i.opexByMonth[m] > 0).sort();
+  return i.months.map((month) => {
+    const days = daysInMonth(`${month}-01`);
+    const ov = i.overrides?.[month] ?? {};
+    const defaults = { rotation: rev * (1 + i.scenario.revenueGrowth), trafficCost: traffic * (1 + i.scenario.costGrowth) };
+    const rotation = ov.rotation ?? defaults.rotation, trafficCost = ov.traffic_cost ?? defaults.trafficCost;
+    rev = rotation; traffic = trafficCost;
+    const sum = (kind: PlanItemKind) => i.items.filter((x) => x.month === month && x.kind === kind).reduce((a, x) => a + x.amount, 0);
+    const itemsRevenue = sum("REVENUE"), itemsCost = sum("COST"), itemsSaving = sum("SAVING");
+    const entered = i.opexByMonth[month] ?? 0;
+    const carriedFrom = entered > 0 ? null : known.filter((m) => m < month).pop() ?? null;
+    const opex = entered > 0 ? entered : carriedFrom ? i.opexByMonth[carriedFrom] : 0;
+    const revenue = rotation + itemsRevenue, cost = Math.max(0, trafficCost + itemsCost - itemsSaving);
+    const margin = revenue - cost - opex, baseMargin = rotation - trafficCost - opex;
+    cum += margin; cumBase += baseMargin;
+    return { month, days, rotation, deals: 0, draftDeals: 0, itemsRevenue, itemsCost, itemsSaving, revenue, trafficCost, cost, opex, opexCarried: carriedFrom != null, margin,
+      romi: cost ? ((revenue - cost) / cost) * 100 : null, cumMargin: cum, baseMargin, cumBaseMargin: cumBase,
+      defaults, edited: { rotation: ov.rotation != null, trafficCost: ov.traffic_cost != null }, dealLines: [] };
+  });
+}
 
 // ---------- «Что если» (ADR 0020, 2026-11-03) ----------
 

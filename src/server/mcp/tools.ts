@@ -151,7 +151,7 @@ export async function getForecast(a: { horizon?: number; lookback?: number }) {
   const f = await monthsForecast(new Date().toISOString().slice(0, 10), parseLookback(String(a.lookback ?? "")), a.horizon ? parseHorizon(a.horizon) : undefined);
   const r = (v: number) => Math.round(v * 100) / 100;
   return {
-    scenario: { horizon: f.horizon, revenue_growth_pct: f.plan.revenueGrowth * 100, cost_growth_pct: f.plan.costGrowth * 100, include_drafts: f.plan.includeDrafts },
+    scenario: { horizon: f.horizon, mode: f.plan.mode, revenue_growth_pct: f.plan.revenueGrowth * 100, cost_growth_pct: f.plan.costGrowth * 100, include_drafts: f.plan.includeDrafts },
     pace_per_day: { rotation: r(f.pace.rotation), traffic_cost: r(f.pace.cost), days_used: f.pace.daysUsed },
     month_rate_per_day: { rotation: r(f.monthRate.rotation), traffic_cost: r(f.monthRate.cost) },
     current: f.current && { month: f.current.month, revenue: r(f.current.revenue), cost: r(f.current.cost), opex: r(f.current.opex), margin: r(f.current.margin), base_margin: r(f.current.baseMargin), actual_revenue: r(f.current.actualRevenue) },

@@ -13,4 +13,9 @@ export default async function globalSetup() {
   const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL };
   execSync("npx prisma migrate deploy", { env, stdio: "inherit" });
   execSync("npx tsx prisma/demo.ts", { env, stdio: "inherit" });
+  // A data migration set the owner's scenario of the months ahead (carry, +10% / +5%); the scenarios start from the default one.
+  const db = new pg.Client({ connectionString: E2E_DATABASE_URL });
+  await db.connect();
+  await db.query(`DELETE FROM "AppSetting" WHERE key = 'forecast_plan'`);
+  await db.end();
 }

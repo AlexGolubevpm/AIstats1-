@@ -178,7 +178,9 @@ export async function monthsForecast(today = iso(new Date()), lookback: Lookback
       upcomingDeals: upcoming, itemsRevenue, itemsCost, itemsSaving, cumMargin: margin, baseMargin: p.margin };
   }
   const rows = f.pace.daysUsed
-    ? projectMonths({ months, current: cur, base: f.monthRate, scenario: plan, deals, opexByMonth, items: perMonth, overrides, cumStart: current?.margin ?? 0, cumBaseStart: current?.baseMargin ?? 0 })
+    ? projectMonths({ months, current: cur, base: f.monthRate, scenario: plan, deals, opexByMonth, items: perMonth, overrides, cumStart: current?.margin ?? 0, cumBaseStart: current?.baseMargin ?? 0,
+      // `carry`: the current month's whole revenue (deals in, its planned lines out) and traffic cost carry over as month sums
+      carryBase: current ? { revenue: current.revenue - current.itemsRevenue, cost: p!.cost } : undefined })
     : [];
   return { plan, horizon: h, lookback, pace: f.pace, monthRate: f.monthRate, current, months: rows, items };
 }
