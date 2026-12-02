@@ -3,8 +3,9 @@ import { buildNetwork } from "@tests/factories/network";
 import { config } from "@/server/config";
 import { runJob } from "@/server/jobs/handlers";
 import { LocalRawStore } from "@/server/ingest/raw-store";
-import { SLACK_SETTING, checkSlackChannel, disconnectSlack, parseSlackChannel, listSlackChannels, saveSlackSettings, saveSlackToken, sendSlackNow, slackTick, slackView } from "@/server/services/slack";
-import { saveTelegramSettings, saveTelegramToken } from "@/server/services/telegram";
+import { SLACK_PACE, SLACK_SETTING, checkSlackChannel, slackLastRuns, splitSlack, disconnectSlack, parseSlackChannel, listSlackChannels, saveSlackSettings, saveSlackToken, sendSlackNow, slackTick, slackView } from "@/server/services/slack";
+import { digestText, digestTick, saveTelegramSettings, saveTelegramToken } from "@/server/services/telegram";
+import { digestToSlack } from "@/lib/digest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,7 +32,7 @@ function fakeSlack(over: Partial<Record<string, () => Response>> = {}) {
   return { fetchImpl, calls };
 }
 
-beforeAll(async () => { const { RETRY_MS } = await import("@/server/services/telegram"); RETRY_MS.splice(0, RETRY_MS.length, 0, 0); });
+beforeAll(async () => { const { RETRY_MS } = await import("@/server/services/telegram"); RETRY_MS.splice(0, RETRY_MS.length, 0, 0); SLACK_PACE.betweenMs = 0; SLACK_PACE.maxWaitMs = 0; });
 beforeEach(async () => { await resetDb(); await buildNetwork(db); });
 
 describe("slack", () => {
@@ -114,5 +115,106 @@ describe("slack", () => {
     const many = fakeSlack({ "conversations.list": () => Response.json({ ok: true, channels: n++ === 14 ? [{ id: "G0LATE001", name: "late", is_private: true, is_member: true }] : [],
       response_metadata: { next_cursor: n <= 14 ? `p${n}` : "" } }) });
     expect((await listSlackChannels(db, cfg, many.fetchImpl)).map((c) => c.name)).toEqual(["late"]);
+  });
+
+  describe("week and month reports", () => {
+    const TG_TOKEN = "123456789:AAtesttokentesttokentesttokentest_x";
+    const tgFake = () => {
+      const calls: string[] = [];
+      const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
+        if (String(u).endsWith("getMe")) return Response.json({ ok: true, result: { username: "b" } });
+        calls.push(String(JSON.parse(String(init!.body)).text));
+        return Response.json({ ok: true, result: { message_id: 1 } });
+      }) as typeof fetch;
+      return { fetchImpl, calls };
+    };
+    const posts = (sl: ReturnType<typeof fakeSlack>) => sl.calls.filter((c) => c.method === "chat.postMessage").map((c) => c.body!);
+    beforeEach(async () => {
+      const sl = fakeSlack();
+      await saveSlackToken(db, cfg, TOKEN, sl.fetchImpl);
+      await saveSlackSettings(db, { channelId: "C0AAAAAA1", channelName: "tube-stats", enabled: true });
+      await saveTelegramToken(db, cfg, TG_TOKEN, tgFake().fetchImpl);
+      await saveTelegramSettings(db, { chatId: "4242", chatTitle: "x", hour: 9, minAmount: 30, enabled: true });
+    });
+
+    it("a month that failed in Slack on the 1st goes out at the next day's tick; Telegram, already sent, does not repeat; it stands out with a header", async () => {
+      const oct1 = new Date("2026-10-01T10:00:00Z"), oct2 = new Date("2026-10-02T10:00:00Z");
+      // the 1st: Slack refuses the month (the day goes), Telegram sends both
+      let refuse = true;
+      const flaky = fakeSlack({ "chat.postMessage": () => Response.json({ ok: true, ts: "1" }) });
+      const failing = (async (u: URL | string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (refuse && body.blocks) return Response.json({ ok: false, error: "msg_too_long" });
+        return flaky.fetchImpl(u, init);
+      }) as typeof fetch;
+      const tg = tgFake();
+      expect((await digestTick(db, cfg, tg.fetchImpl, oct1)).status).toBe("ok");
+      expect(tg.calls.some((t) => t.includes("TubeStat · сентябрь 2026"))).toBe(true);
+      expect((await slackTick(db, cfg, failing, oct1)).status).toBe("failed");
+      expect((await slackLastRuns(db)).find((r) => r.kind === "month")).toMatchObject({ status: "failed", period: "2026-09-30", error: expect.stringContaining("msg_too_long") });
+      // the 2nd: only the month is owed in Slack; Telegram owes nothing more than the day
+      refuse = false;
+      const before = posts(flaky).length;
+      expect((await slackTick(db, cfg, failing, oct2)).status).toBe("ok");
+      const sent = posts(flaky).slice(before);
+      const month = sent.filter((p) => String(p.text).includes("сентябрь 2026") || p.blocks);
+      expect(month[0].blocks).toEqual([{ type: "header", text: { type: "plain_text", text: "📆 Итоги месяца · сентябрь 2026", emoji: true } }, { type: "section", text: { type: "mrkdwn", text: month[0].text } }]);
+      expect((await db.appSetting.findUniqueOrThrow({ where: { key: "slack_monthly_sent" } })).value).toBe("2026-09-30");
+      const tg2 = tgFake();
+      await digestTick(db, cfg, tg2.fetchImpl, oct2);
+      expect(tg2.calls.some((t) => t.includes("сентябрь 2026"))).toBe(false);
+      // sent now: no more catching up
+      expect((await slackTick(db, cfg, failing, new Date("2026-10-02T11:00:00Z"))).skipped).toContain("уже отправлена");
+    });
+
+    it("an old failed month is not caught up after a week; a bot connected after the 1st gets no old report", async () => {
+      await db.ingestRun.create({ data: { source: "slack", job: "digest:month", dateFrom: D("2026-09-01"), dateTo: D("2026-09-30"), status: "running" } });
+      const sl = fakeSlack();
+      await slackTick(db, cfg, sl.fetchImpl, new Date("2026-10-07T10:00:00Z")); // 6 days after: still caught up (a run stuck «running» counts)
+      expect(posts(sl).some((p) => p.blocks)).toBe(true);
+      await db.appSetting.deleteMany({ where: { key: "slack_monthly_sent" } });
+      await db.ingestRun.updateMany({ where: { job: "digest:month" }, data: { status: "failed" } });
+      const late = fakeSlack();
+      await slackTick(db, cfg, late.fetchImpl, new Date("2026-10-09T10:00:00Z")); // 8 days after: too late
+      expect(posts(late).some((p) => p.blocks)).toBe(false);
+      await db.ingestRun.deleteMany({ where: { job: "digest:month" } });
+      const fresh = fakeSlack();
+      await slackTick(db, cfg, fresh.fetchImpl, new Date("2026-10-03T10:00:00Z")); // never tried: nothing old is sent
+      expect(posts(fresh).some((p) => p.blocks)).toBe(false);
+    });
+
+    it("the same text as Telegram for the day, the week and the month, in Slack mrkdwn; the daily digest has no header", async () => {
+      const now = new Date("2026-10-01T10:00:00Z"), sl = fakeSlack();
+      for (const [kind, end] of [["day", "2026-09-30"], ["week", "2026-09-27"], ["month", "2026-09-30"]] as const) {
+        const before = posts(sl).length;
+        await sendSlackNow(db, cfg, sl.fetchImpl, now, kind);
+        const got = posts(sl).slice(before);
+        const tgTexts = (await digestText(db, cfg, end, 30, now, undefined, kind)).flatMap((x) => splitSlack(digestToSlack(x)));
+        expect(got.map((p) => p.text)).toEqual(tgTexts);
+        expect(Boolean(got[0].blocks)).toBe(kind !== "day");
+      }
+      expect((posts(sl).find((p) => p.blocks && String((p.blocks as { text: { text: string } }[])[0].text.text).startsWith("📅"))!.blocks as { text: { text: string } }[])[0].text.text).toBe("📅 Итоги недели · 21–27 сентября");
+    });
+
+    it("Slack's rate limit: waits as Retry-After says and posts; still limited after the retries — a clear error", async () => {
+      let n = 0;
+      const limited = fakeSlack({ "chat.postMessage": () => (n++ < 2 ? new Response("", { status: 429, headers: { "Retry-After": "3" } }) : Response.json({ ok: true, ts: "1" })) });
+      await sendSlackNow(db, cfg, limited.fetchImpl, new Date("2026-09-22T10:00:00Z"), "day");
+      expect(limited.calls.filter((c) => c.method === "chat.postMessage").length).toBeGreaterThanOrEqual(3);
+      const always = fakeSlack({ "chat.postMessage": () => new Response(JSON.stringify({ ok: false, error: "ratelimited" }), { status: 429 }) });
+      await expect(sendSlackNow(db, cfg, always.fetchImpl, new Date("2026-09-22T10:00:00Z"), "day")).rejects.toThrow(/Slack просит подождать/);
+    });
+  });
+});
+
+describe("splitSlack", () => {
+  it("keeps a short message whole; a long one goes in parts between lines, a table cut in two is closed and reopened", () => {
+    expect(splitSlack("a\nb", 10)).toEqual(["a\nb"]);
+    const table = ["*Бандлы*", "```", ...Array.from({ length: 30 }, (_, i) => `row ${String(i).padStart(2, "0")} $100`), "```", "end"].join("\n");
+    const parts = splitSlack(table, 120);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => p.length <= 120)).toBe(true);
+    expect(parts.every((p) => ((p.match(/```/g) ?? []).length % 2) === 0)).toBe(true); // every part has whole code blocks
+    expect(parts.join("\n").replace(/\n```\n```/g, "")).toBe(table);
   });
 });

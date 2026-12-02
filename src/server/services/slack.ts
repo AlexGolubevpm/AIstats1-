@@ -4,7 +4,7 @@
 // The bot only posts (chat.postMessage): no events, no commands. Schedule and thresholds are the digest's,
 // set in the Telegram block (defaults without it).
 import type { PrismaClient } from "@/generated/prisma/client";
-import { DIGEST_DEFAULTS, digestToSlack, type DigestKind } from "@/lib/digest";
+import { DIGEST_DEFAULTS, digestToSlack, reportTitle, type DigestKind } from "@/lib/digest";
 import { addDays } from "@/lib/period";
 import type { Config } from "@/server/config";
 import { decryptSecret, encryptSecret } from "@/server/crypto";
@@ -12,7 +12,7 @@ import { RuleError } from "@/server/domain/errors";
 import { withIngestRun } from "@/server/ingest/run";
 import { digestReady } from "@/server/queries/digest";
 import {
-  JOB, MSK_OFFSET_H, WAIT_FOR_DATA_H, defaultFetch, digestText, dow, dual, ipv4, lastComplete, netCause, startOf, telegramView, yesterdayOf, type TgFetch,
+  JOB, MSK_OFFSET_H, WAIT_FOR_DATA_H, defaultFetch, digestText, dual, ipv4, lastComplete, netCause, reportsDue, startOf, unfinishedReports, telegramView, yesterdayOf, type TgFetch,
 } from "@/server/services/telegram";
 
 export const SLACK_SETTING = "slack";
@@ -40,6 +40,10 @@ async function token(db: PrismaClient, cfg: Config): Promise<{ s: Stored; token:
 }
 
 const RETRY_MS = [2_000, 5_000];
+/** Slack's pacing: at most one message a second in a channel; on `ratelimited` wait as `Retry-After` says (capped), twice at most. Mutable for tests. */
+export const SLACK_PACE = { betweenMs: 1_000, maxWaitMs: 30_000, rateRetries: 2 };
+/** Characters of one message: a section block holds 3 000, longer text is shown cut. */
+export const SLACK_MAX = 2_900;
 /** Words for the Web API errors the owner can act on. */
 const SLACK_ERROR: Record<string, string> = {
   invalid_auth: "токен не подошёл — возьмите Bot User OAuth Token (xoxb-…) на странице OAuth & Permissions",
@@ -50,8 +54,9 @@ const SLACK_ERROR: Record<string, string> = {
 };
 
 /** One Web API call (Bearer token, IPv4 first, two retries on a network error). The token never gets into an error text. */
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 async function call<T>(cfg: Config, tok: string, method: string, body: Record<string, unknown> | null, query: Record<string, string> = {}, fetchImpl: TgFetch = defaultFetch,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<T> {
+  sleep: (ms: number) => Promise<void> = pause, rateLeft = SLACK_PACE.rateRetries): Promise<T> {
   const scrub = (s: string) => s.split(tok).join("<token>");
   const qs = new URLSearchParams(query).toString();
   let res: Response | null = null, last = "";
@@ -65,6 +70,12 @@ async function call<T>(cfg: Config, tok: string, method: string, body: Record<st
     } catch (e) { last = netCause(e); }
   }
   if (!res) throw new RuleError("slack", scrub(`Сервер не достучался до Slack (${last}, 3 попытки)`));
+  if (res.status === 429 && rateLeft > 0) {
+    // Slack's rate limit: wait as it says and try the same call again
+    const wait = Math.min(SLACK_PACE.maxWaitMs, Math.max(1, Number(res.headers.get("retry-after")) || 1) * 1000);
+    await sleep(wait);
+    return call<T>(cfg, tok, method, body, query, fetchImpl, sleep, rateLeft - 1);
+  }
   const json = (await res.json().catch(() => null)) as ({ ok: boolean; error?: string } & T) | null;
   if (!res.ok || !json?.ok) {
     const code = json?.error ?? `HTTP ${res.status}`;
@@ -154,12 +165,39 @@ export async function sendSlackDigest(db: PrismaClient, cfg: Config, day: string
   if (!t) throw new RuleError("token", "Сначала сохраните токен бота", "token");
   if (!t.s.channelId) throw new RuleError("channel", "Выберите канал: «Найти каналы»", "channel");
   const set = await digestSettings(db, cfg);
-  for (const text of await digestText(db, cfg, day, set.minAmount, now, set.problemMin, kind)) {
-    await call(cfg, t.token, "chat.postMessage", { channel: t.s.channelId, text: digestToSlack(text), unfurl_links: false, unfurl_media: false }, {}, fetchImpl);
+  const parts = (await digestText(db, cfg, day, set.minAmount, now, set.problemMin, kind)).flatMap((x) => splitSlack(digestToSlack(x)));
+  const title = reportTitle(kind, day);
+  for (const [i, text] of parts.entries()) {
+    if (i) await pause(SLACK_PACE.betweenMs); // one message a second in a channel
+    // a week or a month stands out: its first message opens with a header block; the text is the same as in Telegram
+    const blocks = i === 0 && title ? [{ type: "header", text: { type: "plain_text", text: title, emoji: true } }, { type: "section", text: { type: "mrkdwn", text } }] : undefined;
+    await call(cfg, t.token, "chat.postMessage", { channel: t.s.channelId, text, ...(blocks ? { blocks } : {}), unfurl_links: false, unfurl_media: false }, {}, fetchImpl);
   }
 }
 
-/** The half-hourly tick for Slack: the same rules as Telegram (hour, data ready, Mondays, the 1st), its own sent marks and runs. */
+/**
+ * A message longer than SLACK_MAX goes in parts, split between lines; a code block (a table) cut in two is closed
+ * at the end of a part and reopened at the start of the next, so the columns stay aligned.
+ */
+export function splitSlack(text: string, max = SLACK_MAX): string[] {
+  if (text.length <= max) return [text];
+  const out: string[] = [];
+  let cur = "", inCode = false;
+  for (const line of text.split("\n")) {
+    const fence = (line.match(/```/g) ?? []).length % 2 === 1;
+    const closing = inCode ? "\n```" : "";
+    if (cur && cur.length + 1 + line.length + closing.length > max) {
+      out.push(cur + closing);
+      cur = inCode ? "```" : "";
+    }
+    cur = cur ? `${cur}\n${line}` : line;
+    if (fence) inCode = !inCode;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** The half-hourly tick for Slack: the same rules as Telegram (hour, data ready, Mondays, the 1st, catching up a missed week or month), its own sent marks and runs. */
 export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date()): Promise<{ status: string; skipped?: string; error?: string }> {
   let t: Awaited<ReturnType<typeof token>>;
   try { t = await token(db, cfg); } catch (e) { return { status: "skipped", skipped: `Slack: ${(e as Error).message}` }; }
@@ -167,9 +205,9 @@ export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetc
   if (t.s.enabled === false) return { status: "skipped", skipped: "сводка в Slack выключена" };
   const set = await digestSettings(db, cfg);
   const day = yesterdayOf(now);
-  const wanted: DigestKind[] = ["day", ...(set.weekly && dow(day) === 0 ? ["week" as const] : []), ...(set.monthly && day.slice(0, 7) !== now.toISOString().slice(0, 7) ? ["month" as const] : [])];
-  const marks = await db.appSetting.findMany({ where: { key: { in: wanted.map((k) => SENT_KEY[k]) } } });
-  const todo = wanted.filter((k) => marks.find((m) => m.key === SENT_KEY[k])?.value !== lastComplete(k, now));
+  const marks = await db.appSetting.findMany({ where: { key: { in: Object.values(SENT_KEY) } } });
+  const mark = (k: DigestKind) => marks.find((m) => m.key === SENT_KEY[k])?.value;
+  const todo = reportsDue(now, set, { day: mark("day"), week: mark("week"), month: mark("month") }, await unfinishedReports(db, "slack", now));
   if (!todo.length) return { status: "skipped", skipped: `Slack: сводка за ${day} уже отправлена` };
   const due = new Date(`${addDays(day, 1)}T00:00:00Z`).getTime() + (set.hour - MSK_OFFSET_H) * 3_600_000;
   if (now.getTime() < due) return { status: "skipped", skipped: `Slack: сводка за ${day} — в ${set.hour}:00 МСК` };
@@ -185,6 +223,17 @@ export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetc
     if (r.status === "failed" && result.status !== "failed") result = r;
   }
   return result;
+}
+
+export interface SlackRun { kind: DigestKind; period: string; at: string; status: string; error: string | null }
+/** The last send of each report to Slack (scheduled or by hand), for the block on /settings/integrations: when, for what period, ok or why not. */
+export async function slackLastRuns(db: PrismaClient): Promise<SlackRun[]> {
+  const out: SlackRun[] = [];
+  for (const kind of ["day", "week", "month"] as const) {
+    const r = await db.ingestRun.findFirst({ where: { source: "slack", job: JOB[kind] }, orderBy: { startedAt: "desc" } });
+    if (r) out.push({ kind, period: r.dateTo.toISOString().slice(0, 10), at: r.startedAt.toISOString(), status: r.status, error: r.error });
+  }
+  return out;
 }
 
 /** «Отправить сейчас» to Slack: the last complete day, week or month at once; logged like the scheduled one. */

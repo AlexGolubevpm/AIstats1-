@@ -279,10 +279,41 @@ const SENT_KEY: Record<DigestKind, string> = { day: DIGEST_SENT_KEY, week: "tele
 export const JOB: Record<DigestKind, string> = { day: "digest", week: "digest:week", month: "digest:month" };
 export const startOf = (kind: DigestKind, end: string) => (kind === "week" ? addDays(end, -6) : kind === "month" ? `${end.slice(0, 7)}-01` : end);
 
+/** Days after a report's period ends during which the report is still sent if it was missed: the week until Wednesday, the month until the 7th. */
+export const CATCH_UP_DAYS: Record<DigestKind, number> = { day: 0, week: 2, month: 6 };
+/**
+ * The reports a tick still owes: yesterday's digest; the last week and month when they are on and their mark is not
+ * that period — on Monday / the 1st, and later too when a send of that period was tried and did not finish (an
+ * error, a restart during a deploy: its run is `failed` or stuck `running`), within CATCH_UP_DAYS of the period's
+ * end. A bot connected after the period gets no old report. Shared by Telegram and Slack.
+ */
+export function reportsDue(now: Date, flags: { weekly: boolean; monthly: boolean }, marks: Partial<Record<DigestKind, string | undefined>>,
+  failed: Partial<Record<DigestKind, boolean>> = {}): DigestKind[] {
+  const y = yesterdayOf(now);
+  const daysAfter = (end: string) => Math.round((Date.parse(`${y}T00:00:00Z`) - Date.parse(`${end}T00:00:00Z`)) / 86_400_000);
+  const on: Record<DigestKind, boolean> = { day: true, week: flags.weekly, month: flags.monthly };
+  return (["day", "week", "month"] as const).filter((k) => {
+    const end = lastComplete(k, now);
+    if (!on[k] || marks[k] === end) return false;
+    return daysAfter(end) === 0 || (daysAfter(end) <= CATCH_UP_DAYS[k] && Boolean(failed[k]));
+  });
+}
+
+/** Which week / month reports of their last period were tried on `source` and did not finish (no ok run): the ones to catch up. */
+export async function unfinishedReports(db: PrismaClient, source: "telegram" | "slack", now: Date): Promise<Partial<Record<DigestKind, boolean>>> {
+  const out: Partial<Record<DigestKind, boolean>> = {};
+  for (const k of ["week", "month"] as const) {
+    const runs = await db.ingestRun.findMany({ where: { source, job: JOB[k], dateTo: new Date(`${lastComplete(k, now)}T00:00:00Z`) }, select: { status: true } });
+    out[k] = runs.length > 0 && !runs.some((r) => r.status === "ok");
+  }
+  return out;
+}
+
 /**
  * The half-hourly tick: once a day, when the chosen hour (MSK) has come and yesterday is loaded
  * (the per-site cut and derive), the daily digest; on Mondays also the week (Monday–Sunday), on the
- * 1st also the month — each its own message and IngestRun. Data still missing WAIT_FOR_DATA_H hours
+ * 1st also the month — each its own message and IngestRun; a week or month missed then goes out at a later tick
+ * (reportsDue). Data still missing WAIT_FOR_DATA_H hours
  * later — they go out anyway, marked as incomplete. The sent marks survive restarts and deploys; a
  * failed send leaves its mark unset, so the next tick tries again.
  */
@@ -292,9 +323,9 @@ export async function digestTick(db: PrismaClient, cfg: Config, fetchImpl: TgFet
   if (!conn || !conn.chatId) return { status: "skipped", skipped: "Telegram не подключён (Настройки → Интеграции)" };
   if (!conn.enabled) return { status: "skipped", skipped: "сводка в Telegram выключена" };
   const day = yesterdayOf(now);
-  const wanted: DigestKind[] = ["day", ...(conn.weekly && dow(day) === 0 ? ["week" as const] : []), ...(conn.monthly && day.slice(0, 7) !== now.toISOString().slice(0, 7) ? ["month" as const] : [])];
-  const marks = await db.appSetting.findMany({ where: { key: { in: wanted.map((k) => SENT_KEY[k]) } } });
-  const todo = wanted.filter((k) => marks.find((m) => m.key === SENT_KEY[k])?.value !== lastComplete(k, now));
+  const marks = await db.appSetting.findMany({ where: { key: { in: Object.values(SENT_KEY) } } });
+  const mark = (k: DigestKind) => marks.find((m) => m.key === SENT_KEY[k])?.value;
+  const todo = reportsDue(now, conn, { day: mark("day"), week: mark("week"), month: mark("month") }, await unfinishedReports(db, "telegram", now));
   if (!todo.length) return { status: "skipped", skipped: `сводка за ${day} уже отправлена` };
   const due = new Date(`${addDays(day, 1)}T00:00:00Z`).getTime() + (conn.hour - MSK_OFFSET_H) * 3_600_000;
   if (now.getTime() < due) return { status: "skipped", skipped: `сводка за ${day} — в ${conn.hour}:00 МСК` };
