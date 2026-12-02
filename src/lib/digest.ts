@@ -135,6 +135,16 @@ const weekRange = (from: string, to: string) => mIdx(from) === mIdx(to)
   ? `${Number(from.slice(8, 10))}–${Number(to.slice(8, 10))} ${MONTH[mIdx(to)]}`
   : `${Number(from.slice(8, 10))} ${MONTH[mIdx(from)]} – ${Number(to.slice(8, 10))} ${MONTH[mIdx(to)]}`;
 
+/** The header Slack puts above a week or month report (Block Kit `header`, plain text); none for the daily digest. */
+export function reportTitle(kind: DigestKind, end: string): string | null {
+  if (kind === "month") return `📆 Итоги месяца · ${MONTH_NOM[mIdx(end)]} ${end.slice(0, 4)}`;
+  if (kind === "week") {
+    const from = new Date(new Date(`${end}T00:00:00Z`).getTime() - 6 * 86_400_000).toISOString().slice(0, 10);
+    return `📅 Итоги недели · ${weekRange(from, end)}`;
+  }
+  return null;
+}
+
 /** How the report names itself and what it compares with: the title, the table column (≤ 6 chars), «к …», «… (было)». */
 export function reportWords(d: Pick<DigestData, "day" | "kind" | "from">) {
   const kind = d.kind ?? "day", from = d.from ?? d.day;

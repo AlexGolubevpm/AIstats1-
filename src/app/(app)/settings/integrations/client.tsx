@@ -408,7 +408,9 @@ export interface SlackBlockView { team: string | null; bot: string | null; chann
 type SlackCh = { id: string; name: string; private: boolean; member: boolean };
 
 /** «Slack»: the bot token → the channel → on/off and «send now». Schedule and thresholds are the Telegram block's. */
-export function SlackBlock({ view }: { view: SlackBlockView | null }) {
+export interface SlackRunView { kind: "day" | "week" | "month"; period: string; at: string; status: string; error: string | null }
+const SLACK_KIND = { day: "Сводка за день", week: "Отчёт за неделю", month: "Отчёт за месяц" };
+export function SlackBlock({ view, runs = [] }: { view: SlackBlockView | null; runs?: SlackRunView[] }) {
   const { pending, run } = useRun();
   const toast = useToast();
   const [busy, start] = useTransition();
@@ -467,6 +469,15 @@ export function SlackBlock({ view }: { view: SlackBlockView | null }) {
             <Button size="sm" variant="primary" disabled={pending || !view.channelId} onClick={() => run(() => sendSlackNowAction(kind))}>{pending ? "Отправляем…" : "Отправить в Slack"}</Button>
             <span className="text-xs text-muted">время, пороги, неделя и месяц — как в блоке Telegram</span>
           </div>
+          {runs.length > 0 && (
+            <ul className="flex flex-col gap-1 text-xs" data-testid="slack-runs">
+              {runs.map((r) => (
+                <li key={r.kind} className={r.status === "failed" ? "text-negative" : "text-muted"}>
+                  {SLACK_KIND[r.kind]} по {r.period}: {r.status === "failed" ? `не ушёл — ${r.error ?? "ошибка"}` : r.status === "running" ? "отправляется" : "отправлен"} · {r.at.slice(0, 16).replace("T", " ")} UTC
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </div>

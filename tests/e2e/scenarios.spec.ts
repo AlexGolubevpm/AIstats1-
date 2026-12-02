@@ -662,6 +662,11 @@ test("integrations: Slack — the bot token, a channel from the list, the week a
     expect(posts[0].text.startsWith("📅 *TubeStat · неделя")).toBe(true);
     expect(posts.slice(1).some((p) => p.text.startsWith("📊 *TubeStat · "))).toBe(true);
     expect(posts.every((p) => p.channel === "C0E2E0001" && !/<\/?(b|i|pre)>/.test(p.text))).toBe(true);
+    // the week stands out with a header block; the block lists the last send of each report
+    expect((posts[0] as unknown as { blocks?: { type: string; text: { text: string } }[] }).blocks?.[0]).toMatchObject({ type: "header", text: { text: expect.stringMatching(/^📅 Итоги недели · /) } });
+    await page.reload();
+    await expect(page.getByTestId("slack-runs")).toContainText(/Отчёт за неделю по \d{4}-\d{2}-\d{2}: отправлен/);
+    await expect(page.getByTestId("slack-runs")).toContainText(/Сводка за день по \d{4}-\d{2}-\d{2}: отправлен/);
     expect(posts.filter((p) => p.text.startsWith("📅") || p.text.startsWith("📊")).every((p) => p.text.includes("```"))).toBe(true);
     await block.getByRole("button", { name: "Отключить" }).click();
     await expect(page.getByText("Slack отключён, токен удалён")).toBeVisible();
