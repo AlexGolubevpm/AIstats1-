@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { withBase } from "@/lib/base-path";
 import { IconMail, IconTelegram } from "./icons";
+import { Progress } from "./progress";
 
 export interface NavLink { href: string; label: string }
 interface Way { label: string; href: string }
@@ -21,7 +22,7 @@ export function LpDefs() {
   return (
     <>
       <noscript><style>{`.lp [data-reveal]{opacity:1;transform:none}.lp-w>span{transform:none}.lp-board li,.lp-step h3,.lp-step p,.lp-step::before{opacity:1;translate:none}.lp-bar i,.lp-tiers i{transform:none}`}</style></noscript>
-      <div className="lp-progress" aria-hidden><i /></div>
+      <Progress />
     </>
   );
 }

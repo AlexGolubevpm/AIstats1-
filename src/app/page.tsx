@@ -15,6 +15,7 @@ import { Explorer } from "./_landing/explorer";
 import { Arrow, IconCheck, IconMail, IconTelegram } from "./_landing/icons";
 import { LeadForm } from "./_landing/lead-form";
 import { Motion } from "./_landing/motion";
+import { Tilt } from "./_landing/tilt";
 import "./_landing/landing.css";
 
 export const dynamic = "force-dynamic";
@@ -81,7 +82,7 @@ export default async function Landing() {
                 )}
               </div>
               {board.length > 0 && (
-                <div className="lp-board" data-reveal style={i(2)} data-testid="lp-board">
+                <Tilt><div className="lp-board" data-reveal style={i(2)} data-testid="lp-board">
                   <div className="lp-board-head"><b><span className="lp-dot" />Live inventory</b><span>today · {t.sites} {t.sites === 1 ? "site" : "sites"}</span></div>
                   <ul>
                     {board.map((f, k) => (
@@ -94,7 +95,7 @@ export default async function Landing() {
                     ))}
                   </ul>
                   <div className="lp-board-foot"><span>Read from our ad system</span><a href="#formats" className="lp-ask">All formats <Arrow /></a></div>
-                </div>
+                </div></Tilt>
               )}
             </div>
             <dl className="lp-stats" data-reveal style={i(5)} data-testid="lp-stats">

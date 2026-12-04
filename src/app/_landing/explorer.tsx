@@ -1,7 +1,9 @@
 "use client";
 // Niches and sites of the network: a niche card filters the site list, «Open now» keeps the sites that have a
-// free placement. Data comes from the server (queries/landing.ts) — this only filters and animates.
+// free placement. Data comes from the server (queries/landing.ts) — this only filters and animates: the cards
+// that stay glide to their new places, the others fade (Motion's layout animation).
 import { useMemo, useState } from "react";
+import { AnimatePresence, LazyMotion, MotionConfig, domMax, m } from "motion/react";
 import { compact, type FormatKey } from "@/server/domain/landing";
 import type { LandingNiche, LandingSite } from "@/server/queries/landing";
 import { Ask } from "./ask";
@@ -58,9 +60,12 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
         </div>
         <p className="lp-count" aria-live="polite">{list.length} {list.length === 1 ? "site" : "sites"}{niche && color.get(niche) ? ` in ${color.get(niche)!.title}` : ""}{open ? " with an open placement" : ""} · formats marked <span className="lp-fmt is-open">like this</span> are open now</p>
         {list.length === 0 ? <div className="lp-empty">No sites match — try another niche.</div> : (
-          <div className="lp-sites" data-testid="lp-sites" key={`${niche}|${open}|${all}`}>
-            {shown.map((s, i) => (
-              <article key={s.domain} className="lp-card lp-site" data-spot style={{ "--i": Math.min(i, 12) } as React.CSSProperties}>
+          <MotionConfig reducedMotion="user"><LazyMotion features={domMax}>
+          <div className="lp-sites" data-testid="lp-sites">
+            <AnimatePresence mode="popLayout" initial={false}>
+            {shown.map((s) => (
+              <m.article layout key={s.domain} className="lp-card lp-site" data-spot initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ type: "spring", stiffness: 380, damping: 34, mass: 0.9 }}>
                 <div className="lp-site-top">
                   <div>
                     <h3>{s.domain}</h3>
@@ -76,9 +81,11 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
                   <span>{s.open.length > 0 ? `${s.open.length} ${s.open.length === 1 ? "format" : "formats"} open now` : "Buyout on request"}</span>
                   <Ask pick={{ site: s.domain, niche: niche ?? undefined }} />
                 </div>
-              </article>
+              </m.article>
             ))}
+            </AnimatePresence>
           </div>
+          </LazyMotion></MotionConfig>
         )}
         {list.length > FIRST && !all && (
           <div className="lp-more"><button type="button" className="lp-btn lp-btn-sm" onClick={() => setAll(true)}>Show all {list.length} sites</button></div>

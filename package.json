@@ -45,6 +45,7 @@
     "decimal.js": "^10.6.0",
     "ioredis": "^6.0.0",
     "lucide-react": "^1.47.0",
+    "motion": "^14.14.0",
     "next": "^16.3.6",
     "pg": "^8.23.0",
     "pgsql-ast-parser": "^12.0.2",

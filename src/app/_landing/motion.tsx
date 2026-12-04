@@ -1,8 +1,9 @@
 "use client";
-// The landing's motion, in one place and without a library:
+// The landing's plain motion, in one place (what needs springs or layout animation uses Motion: progress.tsx,
+// tilt.tsx, the site grid in explorer.tsx):
 //  - elements with [data-reveal] fade up when they scroll into view;
 //  - cards with [data-spot] light up under the cursor, the aurora leans after it;
-//  - the nav turns to glass once the page moves, marks the section on screen, and a hairline shows how far the page is read;
+//  - the nav turns to glass once the page moves and marks the section on screen;
 //  - the phone menu closes when a link in it is chosen.
 // Under prefers-reduced-motion the CSS shows everything at once; this then only tracks the nav.
 import { useEffect } from "react";
@@ -28,8 +29,6 @@ export function Motion() {
       cancelAnimationFrame(tick);
       tick = requestAnimationFrame(() => {
         nav?.classList.toggle("is-scrolled", window.scrollY > 24);
-        const max = document.documentElement.scrollHeight - window.innerHeight;
-        root.style.setProperty("--p", max > 0 ? String(Math.min(1, window.scrollY / max)) : "0");
         // the section whose top has passed the upper third of the screen
         const line = window.innerHeight * 0.34;
         let current: HTMLElement | null = null;

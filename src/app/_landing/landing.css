@@ -52,7 +52,7 @@ html:has(.lp) { scroll-behavior: smooth; scroll-padding-top: 96px; }
 
 /* how far the page is read */
 .lp-progress { position: fixed; inset: 0 0 auto; height: 2px; z-index: 60; pointer-events: none; }
-.lp-progress i { display: block; height: 100%; background: var(--brand); transform: scaleX(var(--p, 0)); transform-origin: left; }
+.lp-progress i { display: block; height: 100%; background: var(--brand); transform-origin: left; }
 
 /* ---------- reveal on scroll ---------- */
 .lp [data-reveal] { opacity: 0; transform: translateY(18px); transition: opacity 0.8s var(--ease), transform 0.8s var(--ease); transition-delay: calc(var(--i, 0) * 70ms); }
@@ -196,7 +196,9 @@ html:has(.lp) { scroll-behavior: smooth; scroll-padding-top: 96px; }
   background: radial-gradient(380px circle at var(--mx, 50%) var(--my, 0%), rgb(242 58 53 / 0.055), transparent 62%); }
 .lp-card:hover { border-color: var(--line-2); }
 .lp-card:hover::before { opacity: 1; }
-.lp .lp-card.lp-format, .lp .lp-card.lp-site, .lp .lp-why .lp-card { transition: border-color 0.35s, background 0.35s, translate 0.5s var(--ease), box-shadow 0.5s var(--ease), opacity 0.8s var(--ease), transform 0.8s var(--ease);
+/* site cards are moved by Motion (layout animation on filter): CSS keeps its hands off their transform and opacity */
+.lp .lp-card.lp-site { transition: border-color 0.35s, background 0.35s, translate 0.5s var(--ease), box-shadow 0.5s var(--ease); }
+.lp .lp-card.lp-format, .lp .lp-why .lp-card { transition: border-color 0.35s, background 0.35s, translate 0.5s var(--ease), box-shadow 0.5s var(--ease), opacity 0.8s var(--ease), transform 0.8s var(--ease);
   transition-delay: 0s, 0s, 0s, 0s, calc(var(--i, 0) * 70ms), calc(var(--i, 0) * 70ms); }
 .lp-format:hover, .lp-site:hover, .lp-why .lp-card:hover { translate: 0 -4px; box-shadow: var(--shadow-2); }
 
@@ -241,8 +243,8 @@ html:has(.lp) { scroll-behavior: smooth; scroll-padding-top: 96px; }
 .lp-chip svg { width: 12px; height: 12px; }
 .lp-chip:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
 .lp-count { margin-top: 16px; font-size: 13px; color: var(--fg-3); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.lp-sites { margin-top: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
-.lp-site { padding: 22px 22px 18px; animation: lp-pop 0.5s var(--ease) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.lp-sites { position: relative; margin-top: 18px; display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.lp-site { padding: 22px 22px 18px; }
 @keyframes lp-pop { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
 .lp-site-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .lp-site h3 { font-size: 16.5px; font-weight: 700; letter-spacing: -0.02em; word-break: break-all; }
