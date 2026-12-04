@@ -8,6 +8,7 @@ import { config } from "@/server/config";
 import { db } from "@/server/db";
 import { connectMetrika, metrikaCallbackUrl } from "@/server/services/metrika-connection";
 import { STATE_COOKIE } from "../start/route";
+import { LOGIN } from "@/lib/routes";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const back = (q: string) => NextResponse.redirect(new URL(`${withBase("/settings/integrations")}?${q}#metrika`, req.url));
   if (!(await validateSession(db, jar.get(SESSION_COOKIE)?.value))) {
-    return NextResponse.redirect(new URL(`${withBase("/login")}?next=${encodeURIComponent(withBase("/settings/integrations") + "#metrika")}`, req.url));
+    return NextResponse.redirect(new URL(`${withBase(LOGIN)}?next=${encodeURIComponent(withBase("/settings/integrations") + "#metrika")}`, req.url));
   }
   const expected = jar.get(STATE_COOKIE)?.value;
   jar.delete(STATE_COOKIE);

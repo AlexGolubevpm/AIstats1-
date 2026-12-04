@@ -129,7 +129,7 @@ export async function sourceShareAction(_: ActionResult, f: FormData): Promise<A
   await requireSession();
   return guarded(async () => {
     const rows = await setSourceShare(db, str(f, "slug"), str(f, "revShare"));
-    revalidatePath("/settings/costs"); revalidatePath("/finance"); revalidatePath("/");
+    revalidatePath("/settings/costs"); revalidatePath("/finance"); revalidatePath("/overview");
     return { ok: true, message: `Доля сохранена, расход за 2 месяца пересчитан (${rows} строк)` };
   });
 }

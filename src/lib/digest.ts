@@ -50,6 +50,8 @@ export interface DigestData {
   breakdown?: DigestBreakdown | null;
   /** Open cards in board order and the cards done within the report's days; null — the board is not read. */
   tasks?: { open: DigestTask[]; done: DigestTask[] } | null;
+  /** DMCA notices: new in the report's days, still open, open longer than the deadline; null — nothing at all (ADR 0024). */
+  dmca?: { fresh: { number: number; domain: string; urls: number }[]; newOpen: number; inProgress: number; overdue: { number: number; domain: string; hours: number }[]; slaH: number } | null;
   /** 1 when the day before `day` has data — the comparison base (the digest goes day after day); 0 — nothing to compare with. */
   baseDays: number;
   total: { revenue: number; mediated: number; direct: number; cost: number; margin: number };
@@ -498,11 +500,29 @@ function blocks(d: DigestData, o: Required<Pick<DigestOptions, "minAmount" | "pr
     if (small) problems.push(`ℹ️ Ещё ${small} — ${alertsLink("все алерты")}`);
   } else problems.push(`✅ <b>Крупных проблем нет</b>${small ? ` · ${small} — ${alertsLink("все алерты")}` : ""}`);
 
+  const dmca = dmcaBlock(d, o.appUrl);
+  if (dmca) problems.push(dmca);
   const tasks = tasksBlock(d, o.appUrl);
   if (tasks) problems.push(tasks);
 
-  const tail = o.appUrl ? [`<a href="${o.appUrl}/?${kind === "day" ? "preset=yesterday" : `from=${d.from ?? d.day}&to=${d.day}`}">Открыть сводку</a>`] : [];
+  const tail = o.appUrl ? [`<a href="${o.appUrl}/overview?${kind === "day" ? "preset=yesterday" : `from=${d.from ?? d.day}&to=${d.day}`}">Открыть сводку</a>`] : [];
   return { head, problems, tail };
+}
+
+const dmcaNo = (n: number) => `DMCA-${String(n).padStart(4, "0")}`;
+/**
+ * «⚖️ DMCA»: notices new in the report's days, what is still open, and what is overdue (open longer than the
+ * deadline) — overdue first, each with its site. No block when there are no new and no open notices.
+ */
+export function dmcaBlock(d: DigestData, appUrl?: string): string | null {
+  const m = d.dmca;
+  if (!m || (!m.fresh.length && !m.newOpen && !m.inProgress)) return null;
+  const what = (d.kind ?? "day") === "day" ? "за сутки" : (d.kind === "week" ? "за неделю" : "за месяц");
+  const L = [`⚖️ <b>DMCA</b> · новых ${what}: ${m.fresh.length} · ждут: ${m.newOpen} · в работе: ${m.inProgress}`];
+  if (m.overdue.length) L.push(`🔥 Просрочено (больше ${m.slaH} ч): ${m.overdue.map((x) => `${dmcaNo(x.number)} ${esc(x.domain)} — ${x.hours} ч`).join(", ")}`);
+  if (m.fresh.length) L.push(`Новые: ${m.fresh.map((x) => `${dmcaNo(x.number)} ${esc(x.domain)} (${x.urls} URL)`).join(", ")}`);
+  if (appUrl) L.push(`<a href="${appUrl}/complaints">Жалобы DMCA</a>`);
+  return L.join("\n");
 }
 
 /** Packs blocks into messages of at most `max` characters, splitting only between blocks. */

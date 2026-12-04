@@ -197,6 +197,14 @@ export function splitSlack(text: string, max = SLACK_MAX): string[] {
   return out;
 }
 
+/** A short alert to the digest channel right away (a new DMCA notice), from Telegram HTML; nothing when Slack is not connected or is off. */
+export async function notifySlack(db: PrismaClient, cfg: Config, html: string, fetchImpl: TgFetch = defaultFetch): Promise<boolean> {
+  const t = await token(db, cfg).catch(() => null);
+  if (!t?.s.channelId || t.s.enabled === false) return false;
+  await call(cfg, t.token, "chat.postMessage", { channel: t.s.channelId, text: digestToSlack(html), unfurl_links: false, unfurl_media: false }, {}, fetchImpl);
+  return true;
+}
+
 /** The half-hourly tick for Slack: the same rules as Telegram (hour, data ready, Mondays, the 1st, catching up a missed week or month), its own sent marks and runs. */
 export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date()): Promise<{ status: string; skipped?: string; error?: string }> {
   let t: Awaited<ReturnType<typeof token>>;

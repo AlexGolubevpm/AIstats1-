@@ -6,7 +6,7 @@ import { OWN_STATUS_LABEL, OWN_STATUSES, type OwnStatus } from "@/server/domain/
 import { createHypothesis, hypothesisFromAlert, setHypothesisStatus, setOwnStatus, updateHypothesis, type HypothesisTransition } from "@/server/services/hypotheses";
 import { guarded, money, opt, str, type ActionResult } from "./result";
 
-const touched = () => { revalidatePath("/hypotheses"); revalidatePath("/hypotheses/[id]", "page"); revalidatePath("/alerts"); revalidatePath("/"); revalidatePath("/sites/[domain]", "page"); };
+const touched = () => { revalidatePath("/hypotheses"); revalidatePath("/hypotheses/[id]", "page"); revalidatePath("/alerts"); revalidatePath("/overview"); revalidatePath("/sites/[domain]", "page"); };
 
 const input = (f: FormData) => ({ title: str(f, "title"), hypothesis: str(f, "hypothesis"), bundleId: opt(f, "bundleId"), siteId: opt(f, "siteId"), format: opt(f, "format"),
   countryCode: opt(f, "countryCode"), impactMonth: opt(f, "impactMonth") ? money(f, "impactMonth") : null, metric: opt(f, "metric") });

@@ -68,7 +68,7 @@ describe("slack", () => {
     const posts = sl.calls.filter((c) => c.method === "chat.postMessage");
     expect(posts.map((c) => String(c.body!.text).split("\n")[0])).toEqual(["📅 *TubeStat · неделя 14–20 сентября*", "📊 *TubeStat · понедельник, 21 сентября*"]);
     expect(posts.every((c) => c.body!.channel === "C0AAAAAA1" && c.body!.unfurl_links === false && !/<\/?(b|i|pre)>/.test(String(c.body!.text)))).toBe(true);
-    expect(String(posts[1].body!.text)).toContain("<https://stat.test/?preset=yesterday|Открыть сводку>");
+    expect(String(posts[1].body!.text)).toContain("<https://stat.test/overview?preset=yesterday|Открыть сводку>");
     expect((await db.ingestRun.findMany({ where: { source: "slack" }, orderBy: { startedAt: "asc" } })).map((r) => [r.job, r.status])).toEqual([["digest:week", "ok"], ["digest", "ok"]]);
     const out = fakeSlack({ "chat.postMessage": () => Response.json({ ok: false, error: "not_in_channel" }) });
     await expect(sendSlackNow(db, cfg, out.fetchImpl, now)).rejects.toThrow("Slack: бота нет в канале — пригласите его: /invite @бот");

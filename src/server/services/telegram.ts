@@ -265,6 +265,14 @@ export async function sendDigest(db: PrismaClient, cfg: Config, day: string, fet
   }
 }
 
+/** A short alert to the digest chat right away (a new DMCA notice); nothing when Telegram is not connected or is off. HTML. */
+export async function notifyTelegram(db: PrismaClient, cfg: Config, html: string, fetchImpl: TgFetch = defaultFetch): Promise<boolean> {
+  const conn = await getTelegram(db, cfg).catch(() => null);
+  if (!conn?.chatId || !conn.enabled) return false;
+  await call(cfg, conn.token, "sendMessage", { chat_id: conn.chatId, text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true } }, fetchImpl, conn.proxy);
+  return true;
+}
+
 export const yesterdayOf = (now: Date) => addDays(now.toISOString().slice(0, 10), -1);
 export const dow = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay();
 /** The last day of each report that is complete by `now`: yesterday, the last Sunday, the last day of the last month. */

@@ -366,7 +366,7 @@ describe("digest job", () => {
     const body = tg.calls[0].body!;
     expect(body).toMatchObject({ chat_id: "4242", parse_mode: "HTML", link_preview_options: { is_disabled: true } });
     expect(String(body.text)).toContain("<b>TubeStat · понедельник, 21 сентября</b>");
-    expect(String(body.text)).toContain('<a href="https://stat.test/?preset=yesterday">');
+    expect(String(body.text)).toContain('<a href="https://stat.test/overview?preset=yesterday">');
     expect(String(body.text)).not.toContain("не полностью");
     expect((await db.appSetting.findUniqueOrThrow({ where: { key: DIGEST_SENT_KEY } })).value).toBe("2026-09-21");
     const run = await db.ingestRun.findFirstOrThrow({ where: { source: "telegram" } });

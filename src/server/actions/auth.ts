@@ -5,6 +5,7 @@ import { SESSION_COOKIE, login, logout, sessionCookieOptions } from "@/server/au
 import { config } from "@/server/config";
 import { db } from "@/server/db";
 import { clientIp, sessionToken } from "@/server/session";
+import { HOME, LOGIN } from "@/lib/routes";
 
 export async function loginAction(_: unknown, form: FormData): Promise<{ error?: string }> {
   const cfg = config();
@@ -12,12 +13,12 @@ export async function loginAction(_: unknown, form: FormData): Promise<{ error?:
   const r = await login(db, creds, await clientIp(), { login: cfg.appLogin, password: cfg.appPassword });
   if (!r.ok) return { error: r.error };
   (await cookies()).set(SESSION_COOKIE, r.token, sessionCookieOptions());
-  const next = String(form.get("next") ?? "/");
-  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/");
+  const next = String(form.get("next") ?? HOME);
+  redirect(next.startsWith("/") && !next.startsWith("//") && next !== "/" ? next : HOME);
 }
 
 export async function logoutAction(): Promise<void> {
   await logout(db, await sessionToken());
   (await cookies()).delete({ name: SESSION_COOKIE, path: sessionCookieOptions().path });
-  redirect("/login");
+  redirect(LOGIN);
 }
