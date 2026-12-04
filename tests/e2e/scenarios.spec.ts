@@ -849,6 +849,8 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await expect(formats.locator("[data-format=popunder]")).toContainText("Popunder");
   await expect(formats.locator("[data-format=native]")).toHaveAttribute("data-status", /open|rotation|booked/);
   await expect(v.getByTestId("lp-geo")).toContainText(/\d+%/);
+  await expect(v.getByTestId("lp-countries")).toContainText(/\d+\s*countries/);
+  expect(await v.evaluate(() => getComputedStyle(document.querySelector(".lp")!).fontFamily)).toContain("Manrope");
   // every road leads to the ad desk: the first screen, the contact block, the footer and the dock that follows the page
   await expect(v.getByTestId("lp-reach").getByRole("link", { name: "@daniil_xhubtraffic" })).toHaveAttribute("href", "https://t.me/daniil_xhubtraffic");
   await expect(v.getByTestId("lp-direct").getByRole("link", { name: /ads@xhubtraffic\.com/ })).toHaveAttribute("href", /^mailto:ads@xhubtraffic\.com\?subject=/);

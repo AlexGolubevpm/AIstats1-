@@ -9,6 +9,12 @@ import type { LandingNiche, LandingSite } from "@/server/queries/landing";
 import { Ask } from "./ask";
 
 const FIRST = 9;
+/** Columns of the niche grid: full rows when the count allows (6 → 3 + 3, 9 → 3 × 3, 10 → 5 + 5), and never one lonely card in the last row (7 → 4 + 3, 13 → 5 + 5 + 3). */
+export function nicheCols(n: number): number {
+  if (n <= 5) return Math.max(1, n);
+  const tries = [4, 3, 5];
+  return tries.find((c) => n % c === 0) ?? tries.find((c) => n % c !== 1) ?? 4;
+}
 
 export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[]; sites: LandingSite[]; formatTitle: Record<FormatKey, string> }) {
   const [niche, setNiche] = useState<string | null>(null);
@@ -25,10 +31,14 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
     <>
       {niches.length > 0 && (
         <section className="lp-sec lp-wrap" id="niches">
-          <span className="lp-eyebrow" data-reveal>Niches</span>
-          <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>Audiences that know <span className="lp-soft">exactly</span> what they came for.</h2>
-          <p className="lp-lead" data-reveal style={{ "--i": 2 } as React.CSSProperties}>Every niche is a cluster of sites with one audience. Pick one to see its sites.</p>
-          <div className="lp-niches" data-testid="lp-niches">
+          <div className="lp-head2">
+            <div>
+              <span className="lp-eyebrow" data-reveal>Niches</span>
+              <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>Audiences that know <span className="lp-soft">exactly</span> what they came for.</h2>
+            </div>
+            <p className="lp-lead" data-reveal style={{ "--i": 2 } as React.CSSProperties}>Every niche is a cluster of sites with one audience. Pick one to see its sites.</p>
+          </div>
+          <div className="lp-niches" data-testid="lp-niches" style={{ "--cols": nicheCols(niches.length) } as React.CSSProperties}>
             {niches.map((n, i) => (
               <div key={n.slug} className={`lp-card${niche === n.slug ? " is-on" : ""}`} data-spot data-reveal style={{ "--c": n.color, "--i": i } as React.CSSProperties}>
                 <button type="button" className="lp-niche" onClick={() => pick(n.slug, true)} aria-pressed={niche === n.slug} data-niche={n.slug}>
