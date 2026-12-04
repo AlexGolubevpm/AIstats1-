@@ -61,7 +61,7 @@ describe("landing data (ADR 0025)", () => {
 
   it("the owner hides a bundle and a site, renames a niche, sets contacts — audited; the hidden never reach the page", async () => {
     await saveLandingSettings(db, { hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "@xhub_ads" });
-    expect(await readLandingSettings(db)).toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "xhub_ads" });
+    expect(await readLandingSettings(db)).toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "xhub_ads", showCpm: true });
     expect(await db.auditLog.count({ where: { entityId: "landing" } })).toBe(1);
     const d = await landingData(db, TODAY);
     expect(d.niches.map((n) => n.title)).toEqual(["Japanese"]); // «gay» has no shown site left
@@ -74,6 +74,25 @@ describe("landing data (ADR 0025)", () => {
     expect((await landingData(db, TODAY)).contact).toEqual({ email: null, telegram: null });
     await expect(saveLandingSettings(db, { email: "nope" })).rejects.toMatchObject({ field: "email" });
     await expect(saveLandingSettings(db, { telegram: "bad name!" })).rejects.toMatchObject({ field: "telegram" });
+  });
+
+  it("a bundle holds its own sites, formats, volumes and CPM; the CPM is read off rotation only, never off a deal, and can be switched off", async () => {
+    // alpha's popunder ran in rotation: 400,444 impressions for $5 → $0.012 CPM; beta's popunder is sold for $100 a month — that money must not show
+    const d = await landingData(db, TODAY);
+    const jav = d.niches.find((n) => n.slug === "jav")!;
+    expect(jav).toMatchObject({ sites: 2, domains: ["alpha.test", "beta.test"], topGeo: ["US", "IN", "DE"] });
+    expect(jav.formats.find((f) => f.key === "popunder")).toMatchObject({ sites: 2, openSites: 0, rotationSites: 1, bookedSites: 1, status: "rotation", impressions: 400_000, cpm: 0.012 });
+    expect(jav.formats.find((f) => f.key === "native")).toMatchObject({ sites: 1, openSites: 1, cpm: null }); // free places earned nothing: no rate
+    const gay = d.niches.find((n) => n.slug === "gay")!;
+    expect(gay.formats.find((f) => f.key === "popunder")).toMatchObject({ sites: 1, openSites: 1, status: "open", impressions: 0, cpm: null });
+    expect(d.formats.find((f) => f.key === "popunder")!.cpm).toBe(0.012); // the network line: the same rotation, the deal still out
+    // had beta's deal counted, the bundle's rate would be (5 + 100) / 400,444 × 1000 ≈ 0.26
+    expect(jav.formats.find((f) => f.key === "popunder")!.cpm).toBeLessThan(0.05);
+    await saveLandingSettings(db, { showCpm: false });
+    const off = await landingData(db, TODAY);
+    expect(off.formats.every((f) => f.cpm === null)).toBe(true);
+    expect(off.niches.every((n) => n.formats.every((f) => f.cpm === null))).toBe(true);
+    expect(off.formats.find((f) => f.key === "popunder")!.impressions).toBe(400_000); // volumes stay
   });
 
   it("a place whose name fits no format is «custom»: shown on request, never counted as open, listed for the owner", async () => {

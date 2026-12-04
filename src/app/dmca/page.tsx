@@ -28,9 +28,7 @@ export default async function Dmca({ searchParams }: { searchParams: Promise<{ s
       <Motion />
       <LpNav home="/" links={links} cta={{ href: "/#contact", label: "Get rates" }} email={adWays.email} telegram={adWays.telegram} />
       <main className="lp-doc">
-        <div className="lp-aurora"><b /><b /><b /></div>
         <div className="lp-grid" />
-        <div className="lp-x" aria-hidden /><i aria-hidden />
         <div className="lp-wrap">
           <div className="lp-doc-head">
             <span className="lp-eyebrow" data-reveal>Copyright</span>

@@ -2,15 +2,17 @@
 // what is free right now, and volumes of the last 30 full days. Only reach — no money, no deals, no buyers.
 // Volumes are rounded (roundPublic). Hidden bundles and sites (Настройки → Лендинг) never leave the server.
 import type { PrismaClient } from "@/generated/prisma/client";
-import { PUBLIC_FORMATS, availability, publicFormat, roundPublic, type Availability, type FormatKey, type PublicFormat } from "@/server/domain/landing";
+import { PUBLIC_FORMATS, availability, publicCpm, publicFormat, roundPublic, type Availability, type FormatKey, type PublicFormat } from "@/server/domain/landing";
 import type { PlaceUse } from "@/server/domain/inventory";
 import { db as appDb } from "@/server/db";
 import { readLandingSettings } from "@/server/services/landing";
 import { inventoryGrid } from "./inventory";
 
-export interface LandingNiche { slug: string; title: string; color: string; sites: number; pageViews: number; share: number; domains: string[] }
+/** A format inside one set of sites (a niche or the whole network): where it stands, how much it shows, what it earns per 1,000. */
+export interface FormatLine { key: FormatKey; sites: number; openSites: number; rotationSites: number; bookedSites: number; impressions: number; cpm: number | null; status: Availability }
+export interface LandingNiche { slug: string; title: string; color: string; sites: number; pageViews: number; share: number; domains: string[]; topGeo: string[]; formats: FormatLine[] }
 export interface LandingSite { domain: string; niches: string[]; pageViews: number; topGeo: string[]; formats: FormatKey[]; open: FormatKey[] }
-export interface LandingFormat extends PublicFormat { sites: number; openSites: number; rotationSites: number; bookedSites: number; impressions: number; status: Availability }
+export interface LandingFormat extends PublicFormat, FormatLine {}
 export interface LandingData {
   period: { from: string; to: string };
   totals: { sites: number; pageViews: number; impressions: number; countries: number; tier1Share: number; openFormats: number };
@@ -59,39 +61,51 @@ export async function landingData(db: PrismaClient, today = iso(new Date())): Pr
   const pageViews = [...loadsOf.values()].reduce((a, x) => a + x, 0);
   const geoLoads = [...country.values()].reduce((a, c) => a + c.loads, 0);
 
-  // formats: each site's places fold into one availability per family
-  const fam = new Map<FormatKey, { sites: number; open: number; rotation: number; booked: number; imps: number }>();
+  // formats: each site's places fold into one availability per family; the CPM is read off the places that ran in
+  // the networks' rotation only — a place sold to a direct deal carries that deal's money, which is nobody's business
+  interface SiteFormat { a: Availability; imps: number; rotImps: number; rotRev: number }
+  const perSite = new Map<string, Map<FormatKey, SiteFormat>>();
   const sites: LandingSite[] = rows.map((s) => {
-    const uses = new Map<FormatKey, PlaceUse[]>();
+    const uses = new Map<FormatKey, PlaceUse[]>(), sum = new Map<FormatKey, SiteFormat>();
     for (const [slug, cell] of Object.entries(s.cells)) {
       const k = familyOf.get(slug) ?? "other";
       uses.set(k, [...(uses.get(k) ?? []), cell.use]);
-      const f = fam.get(k) ?? { sites: 0, open: 0, rotation: 0, booked: 0, imps: 0 };
-      f.imps += cell.imps; fam.set(k, f);
+      const f = sum.get(k) ?? { a: "none" as Availability, imps: 0, rotImps: 0, rotRev: 0 };
+      f.imps += cell.imps;
+      if (cell.use === "ROTATION") { f.rotImps += cell.imps; f.rotRev += cell.revenue; }
+      sum.set(k, f);
     }
-    const formats: FormatKey[] = [], open: FormatKey[] = [];
-    for (const [k, us] of uses) {
-      const a = availability(us);
-      if (a === "none") continue;
-      const f = fam.get(k)!;
-      f.sites++; if (a === "open") { f.open++; open.push(k); } else if (a === "rotation") f.rotation++; else f.booked++;
-      formats.push(k);
-    }
+    for (const [k, us] of uses) sum.get(k)!.a = availability(us);
+    for (const [k, f] of sum) if (f.a === "none") sum.delete(k);
+    perSite.set(s.domain, sum);
     const order = (xs: FormatKey[]) => PUBLIC_FORMATS.map((p) => p.key).filter((k) => xs.includes(k));
     const top = [...(geoOf.get(s.id) ?? new Map<string, number>())].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([cc]) => cc);
-    return { domain: s.domain, niches: s.bundles.filter((b) => !hiddenBundles.has(b)), pageViews: roundPublic(loadsOf.get(s.id) ?? 0), topGeo: top, formats: order(formats), open: order(open) };
+    return { domain: s.domain, niches: s.bundles.filter((b) => !hiddenBundles.has(b)), pageViews: roundPublic(loadsOf.get(s.id) ?? 0), topGeo: top,
+      formats: order([...sum.keys()]), open: order([...sum].filter(([, f]) => f.a === "open").map(([k]) => k)) };
   }).sort((a, b) => b.pageViews - a.pageViews || a.domain.localeCompare(b.domain));
 
-  const formats: LandingFormat[] = PUBLIC_FORMATS.map((p) => {
-    const f = fam.get(p.key) ?? { sites: 0, open: 0, rotation: 0, booked: 0, imps: 0 };
-    return { ...p, sites: f.sites, openSites: f.open, rotationSites: f.rotation, bookedSites: f.booked, impressions: roundPublic(f.imps),
-      status: (f.open ? "open" : f.rotation ? "rotation" : f.booked ? "booked" : "none") as Availability };
-  }).filter((f) => f.status !== "none" && (f.key !== "other" || f.sites > 0));
+  /** The formats of a set of sites, in the landing's order; «custom» places are on request and carry no figures. */
+  const linesOf = (domains: string[]): FormatLine[] => PUBLIC_FORMATS.flatMap((p) => {
+    const xs = domains.map((d) => perSite.get(d)?.get(p.key)).filter((x): x is SiteFormat => !!x);
+    if (!xs.length) return [];
+    const open = xs.filter((x) => x.a === "open").length, rotation = xs.filter((x) => x.a === "rotation").length, booked = xs.length - open - rotation;
+    const custom = p.key === "other";
+    return [{ key: p.key, sites: xs.length, openSites: open, rotationSites: rotation, bookedSites: booked,
+      impressions: custom ? 0 : roundPublic(xs.reduce((a, x) => a + x.imps, 0)),
+      cpm: custom || !settings.showCpm ? null : publicCpm(xs.reduce((a, x) => a + x.rotRev, 0), xs.reduce((a, x) => a + x.rotImps, 0)),
+      status: (open ? "open" : rotation ? "rotation" : "booked") as Availability }];
+  });
+  const allLines = linesOf(sites.map((s) => s.domain));
+  const formats: LandingFormat[] = allLines.map((l) => ({ ...PUBLIC_FORMATS.find((p) => p.key === l.key)!, ...l }));
+  const impressionsAll = [...perSite.values()].reduce((a, m) => a + [...m.values()].reduce((x, f) => x + f.imps, 0), 0);
 
   const niches: LandingNiche[] = bundles.filter((b) => !hiddenBundles.has(b.slug)).map((b) => {
     const mine = sites.filter((s) => s.niches.includes(b.slug));
     const views = rows.filter((s) => s.bundles.includes(b.slug)).reduce((a, s) => a + (loadsOf.get(s.id) ?? 0), 0);
-    return { slug: b.slug, title: settings.bundleTitles[b.slug] ?? b.title, color: b.color, sites: mine.length, pageViews: roundPublic(views), share: pageViews > 0 ? views / pageViews : 0, domains: mine.map((s) => s.domain) };
+    const geo = new Map<string, number>();
+    for (const r of rows.filter((x) => x.bundles.includes(b.slug))) for (const [cc, v] of geoOf.get(r.id) ?? []) geo.set(cc, (geo.get(cc) ?? 0) + v);
+    return { slug: b.slug, title: settings.bundleTitles[b.slug] ?? b.title, color: b.color, sites: mine.length, pageViews: roundPublic(views), share: pageViews > 0 ? views / pageViews : 0,
+      domains: mine.map((s) => s.domain), topGeo: [...geo].sort((x, y) => y[1] - x[1]).slice(0, 4).map(([cc]) => cc), formats: linesOf(mine.map((s) => s.domain)) };
   }).filter((x) => x.sites > 0).sort((a, b) => b.pageViews - a.pageViews || a.title.localeCompare(b.title));
 
   const dev = { mobile: 0, desktop: 0, tablet: 0 };
@@ -105,7 +119,7 @@ export async function landingData(db: PrismaClient, today = iso(new Date())): Pr
 
   return {
     period: { from, to },
-    totals: { sites: sites.length, pageViews: roundPublic(pageViews), impressions: roundPublic([...fam.values()].reduce((a, f) => a + f.imps, 0)), countries: [...country.values()].filter((c) => c.loads >= 100).length,
+    totals: { sites: sites.length, pageViews: roundPublic(pageViews), impressions: roundPublic(impressionsAll), countries: [...country.values()].filter((c) => c.loads >= 100).length,
       tier1Share: geoLoads > 0 ? (tierLoads.get(1) ?? 0) / geoLoads : 0, openFormats: formats.filter((f) => f.status === "open" && f.key !== "other").length }, // «custom» is on request, not a format to count
     niches, sites, formats,
     geo: [...country].sort((a, b) => b[1].loads - a[1].loads).slice(0, 8).map(([code, c]) => ({ code, name: c.name, share: geoLoads > 0 ? c.loads / geoLoads : 0 })),

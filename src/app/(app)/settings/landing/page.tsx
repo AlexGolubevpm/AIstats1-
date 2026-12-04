@@ -18,7 +18,7 @@ export default async function LandingSettingsPage() {
           Места инвентаря без публичного формата: <span className="text-text">{unknown.join(", ")}</span>. На лендинге они показаны как «Custom placements · On request» и не считаются в «свободно сейчас». Чтобы отнести место к формату, назовите его как формат (Banner, Native, Pop, Slider, Push, InVideo, OutStream, Tablink, Bar) или скажите, куда его отнести.
         </p>
       )}
-      <LandingForm email={s.email ?? ""} telegram={s.telegram ?? ""}
+      <LandingForm email={s.email ?? ""} telegram={s.telegram ?? ""} showCpm={s.showCpm}
         bundles={bundles.map((b) => ({ slug: b.slug, title: b.title, color: b.color, sites: b._count.sites, shown: !s.hiddenBundles.includes(b.slug), publicTitle: s.bundleTitles[b.slug] ?? "" }))}
         sites={sites.map((x) => ({ domain: x.domain, paused: x.status !== "ACTIVE", shown: !s.hiddenSites.includes(x.domain) }))} />
     </Section>

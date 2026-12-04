@@ -820,7 +820,7 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   await expect(page.getByTestId("dmca-tabs")).toContainText("Новые 0");
 });
 
-test("landing: niches, sites, formats and volumes come from the system; a request lands in «Заявки»; the owner hides a bundle, renames a niche, sets contacts", async ({ page, browser }) => {
+test("landing: bundles with their sites, formats, volumes and CPM come from the system; a request lands in «Заявки»; the owner hides a bundle, renames a niche, sets contacts", async ({ page, browser }) => {
   // an advertiser without a session
   const visitor = await browser.newContext();
   const v = await visitor.newPage();
@@ -834,15 +834,21 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   // the owner's logo, served to visitors without a session
   await expect.poll(() => v.locator(".lp-nav .lp-logo img").evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   expect((await v.request.get("/brand/xhub-traffic.png")).headers()["content-type"]).toBe("image/png");
-  const niches = v.getByTestId("lp-niches");
-  for (const slug of ["jav", "hentai", "gay", "trans", "top"]) await expect(niches.locator(`[data-niche=${slug}]`)).toBeVisible();
-  // a niche filters the sites
+  // the inventory: pick a bundle — its sites, and its formats with availability, monthly volume and CPM
+  const niches = v.getByTestId("lp-bundles");
+  for (const slug of ["all", "jav", "hentai", "gay", "trans", "top"]) await expect(niches.locator(`[data-niche=${slug}]`)).toBeVisible();
+  await expect(niches.locator("[data-niche=all]")).toHaveAttribute("aria-selected", "true");
   await niches.locator("[data-niche=trans]").click();
-  const sites = v.getByTestId("lp-sites");
-  await expect(sites.locator("article")).toHaveCount(2);
+  await expect(v.getByTestId("lp-pane").getByRole("heading", { name: "Trans" })).toBeVisible();
+  const sites = v.getByTestId("lp-bundle-sites");
+  await expect(sites.locator("tbody tr")).toHaveCount(2);
   await expect(sites).toContainText("trans-tube.demo");
   await expect(sites).not.toContainText("japan-tube.demo");
-  await v.getByTestId("lp-filter").getByRole("button", { name: "All niches" }).click();
+  const lines = v.getByTestId("lp-bundle-formats");
+  await expect(lines.locator("[data-format=popunder]")).toContainText(/Open|Buyout|Booked/);
+  await expect(lines.locator("[data-format=popunder]")).toContainText(/\d+(\.\d+)?[KMB]/); // impressions a month
+  await expect(lines.locator("[data-format=popunder] [data-cpm]")).toHaveText(/^\$\d+(\.\d\d)?$/); // the average CPM in rotation
+  await niches.locator("[data-niche=all]").click();
   await expect(sites).toContainText("japan-tube.demo");
   // formats of the inventory, each with what is free
   const formats = v.getByTestId("lp-formats");
@@ -850,7 +856,7 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await expect(formats.locator("[data-format=native]")).toHaveAttribute("data-status", /open|rotation|booked/);
   await expect(v.getByTestId("lp-geo")).toContainText(/\d+%/);
   await expect(v.getByTestId("lp-countries")).toContainText(/\d+\s*countries/);
-  expect(await v.evaluate(() => getComputedStyle(document.querySelector(".lp")!).fontFamily)).toContain("Manrope");
+  expect(await v.evaluate(() => getComputedStyle(document.querySelector(".lp")!).fontFamily)).toContain("Geist");
   // every road leads to the ad desk: the first screen, the contact block, the footer and the dock that follows the page
   await expect(v.getByTestId("lp-reach").getByRole("link", { name: "@daniil_xhubtraffic" })).toHaveAttribute("href", "https://t.me/daniil_xhubtraffic");
   await expect(v.getByTestId("lp-direct").getByRole("link", { name: /ads@xhubtraffic\.com/ })).toHaveAttribute("href", /^mailto:ads@xhubtraffic\.com\?subject=/);
@@ -863,7 +869,7 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await v.keyboard.press("Escape");
   // «Request rates» on a site and on a format brings the choice into the form
   await niches.locator("[data-niche=trans]").click();
-  await sites.locator("article", { hasText: "trans-tube.demo" }).getByRole("button", { name: "Request rates" }).click();
+  await sites.locator("tr[data-site='trans-tube.demo']").getByRole("button", { name: "Request" }).click();
   await formats.locator("[data-format=native]").getByRole("button", { name: "Request rates" }).click();
   const form = v.getByTestId("lp-lead-form");
   await expect(form.getByTestId("lp-lead-sites")).toContainText("trans-tube.demo");
@@ -900,6 +906,7 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await expect(page.getByTestId("landing-contacts").locator("input[name=email]")).toHaveValue("ads@xhubtraffic.com");
   await expect(page.getByTestId("landing-contacts").locator("input[name=telegram]")).toHaveValue("@daniil_xhubtraffic");
   await page.getByLabel("Показывать Топ-сайты").uncheck();
+  await page.getByTestId("landing-cpm").locator("input").uncheck(); // rates off: the page says «on request»
   await page.getByLabel("Публичное название JAV").fill("Japanese");
   await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@e2e.test");
   await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("https://t.me/xhub_e2e");
@@ -908,11 +915,14 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await v.reload();
   await expect(niches.locator("[data-niche=top]")).toHaveCount(0);
   await expect(niches.locator("[data-niche=jav]")).toContainText("Japanese");
+  await expect(v.getByTestId("lp-bundle-formats").locator("[data-format=popunder] [data-cpm]")).toHaveText("on request");
+  await expect(v.getByTestId("lp-board")).not.toContainText("CPM");
   await expect(v.getByTestId("lp-direct")).toContainText("ads@e2e.test");
   await expect(v.getByTestId("lp-direct").getByRole("link", { name: /@xhub_e2e/ })).toHaveAttribute("href", "https://t.me/xhub_e2e");
   await visitor.close();
   // back to the default for the other scenarios
   await page.getByLabel("Показывать Топ-сайты").check();
+  await page.getByTestId("landing-cpm").locator("input").check();
   await page.getByLabel("Публичное название JAV").fill("");
   await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@xhubtraffic.com");
   await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("@daniil_xhubtraffic");

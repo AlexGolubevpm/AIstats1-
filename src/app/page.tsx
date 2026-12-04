@@ -3,7 +3,7 @@
 // the last 30 days of traffic (rounded). No money, no deals, no word about the analytics behind /login/admin.
 import type { CSSProperties } from "react";
 import type { Metadata } from "next";
-import { compact, contactLinks, reachStat, type FormatKey } from "@/server/domain/landing";
+import { compact, contactLinks, cpmText, reachStat, type FormatKey } from "@/server/domain/landing";
 import { cachedLandingData } from "@/server/queries/landing";
 import { FormatArt } from "./_landing/art";
 import { Ask } from "./_landing/ask";
@@ -26,27 +26,27 @@ export const metadata: Metadata = {
 };
 
 const i = (n: number) => ({ "--i": n }) as CSSProperties;
-const TIER_COLOR = ["#f23a35", "#f4744f", "#f6b340", "#4a9d94", "#bfe0db"]; // the brand's own colours, red for Tier 1
+const TIER_COLOR = ["#0a0a0b", "#52525b", "#8e8e99", "#c4c4cc", "#e4e4e7"]; // one ink, lighter with every tier
 /** A headline word that rises out of its own line (the h1 reveals word by word). */
 const W = ({ n, children }: { n: number; children: React.ReactNode }) => <span className="lp-w" style={i(n)}><span>{children}</span></span>;
 
 export default async function Landing() {
   const d = await cachedLandingData();
   const t = d.totals;
-  const formatTitle = Object.fromEntries(d.formats.map((f) => [f.key, f.title])) as Record<FormatKey, string>;
+  const meta = Object.fromEntries(d.formats.map((f) => [f.key, { title: f.title, tagline: f.tagline }])) as Record<FormatKey, { title: string; tagline: string }>;
   const reach = reachStat(t.tier1Share, t.countries);
   const stats = [
-    t.pageViews > 0 && { v: <CountUp value={t.pageViews} />, l: "page views a month" },
-    t.impressions > 0 && { v: <CountUp value={t.impressions} />, l: "ad impressions a month" },
+    t.pageViews > 0 && { v: <CountUp value={t.pageViews} />, l: "page views / month" },
+    t.impressions > 0 && { v: <CountUp value={t.impressions} />, l: "ad impressions / month" },
     { v: <CountUp value={t.sites} kind="int" ms={900} />, l: "owned & operated sites" },
-    reach?.kind === "tier1" ? { v: <CountUp value={reach.value} kind="percent" />, l: "of traffic from Tier-1 countries" } : reach && { v: <CountUp value={reach.value} kind="int" />, l: "countries reached" },
+    reach?.kind === "tier1" ? { v: <CountUp value={reach.value} kind="percent" />, l: "traffic from Tier-1" } : reach && { v: <CountUp value={reach.value} kind="int" />, l: "countries reached" },
   ].filter(Boolean) as { v: React.ReactNode; l: string }[];
   const marquee = d.sites.map((s) => s.domain);
   const openNow = t.openFormats;
   const ways = contactLinks(d.contact);
   const board = d.formats.filter((f) => f.key !== "other").slice(0, 6); // the first screen: what the inventory says today
   const nav = [
-    d.niches.length > 0 && { href: "#niches", label: "Niches" }, { href: "#sites", label: "Sites" }, { href: "#formats", label: "Formats" },
+    { href: "#inventory", label: "Inventory" }, { href: "#formats", label: "Formats" },
     d.geo.length > 0 && { href: "#audience", label: "Audience" }, { href: "#how", label: "How it works" }, { href: "#contact", label: "Contact" },
   ].filter(Boolean) as { href: string; label: string }[];
   return (
@@ -57,25 +57,22 @@ export default async function Landing() {
 
       <main id="top">
         <section className="lp-hero">
-          <div className="lp-aurora"><b /><b /><b /></div>
           <div className="lp-grid" />
-          <div className="lp-x" aria-hidden /><i aria-hidden />
           <div className="lp-wrap">
             <div className="lp-hero-in">
               <div>
                 <span className="lp-pill" data-reveal data-testid="lp-live"><span className="lp-dot" />Live inventory{openNow > 0 && <> · <b>{openNow} {openNow === 1 ? "format" : "formats"} open now</b></>}</span>
-                <h1 className="lp-h1" data-reveal="words"><W n={0}>Adult</W> <W n={1}>traffic,</W><br /><W n={2}>bought</W> <W n={3}><span className="lp-soft">direct.</span></W></h1>
+                <h1 className="lp-h1" data-reveal="words"><W n={0}>Adult</W> <W n={1}>traffic,</W><br /><W n={2}><span className="lp-soft">bought</span></W> <W n={3}><span className="lp-soft">direct.</span></W></h1>
                 <p className="lp-sub" data-reveal style={i(2)}>
                   XHub Traffic is the in-house ad desk of {t.sites} owned video {t.sites === 1 ? "site" : "sites"}{d.niches.length > 1 ? ` across ${d.niches.length} niches` : ""}.
                   Pick the niche, the format and the geo — and buy straight from the publisher.
                 </p>
                 <div className="lp-cta" data-reveal style={i(3)}>
                   <a href="#contact" className="lp-btn lp-btn-primary">Get rates <Arrow /></a>
-                  <a href="#formats" className="lp-btn">See what&apos;s open</a>
+                  <a href="#inventory" className="lp-btn">Browse inventory</a>
                 </div>
                 {(ways.telegram || ways.email) && (
                   <p className="lp-reach" data-reveal style={i(4)} data-testid="lp-reach">
-                    or write to us directly:
                     {ways.telegram && <a href={ways.telegram.href} target="_blank" rel="noopener noreferrer"><IconTelegram />{ways.telegram.label}</a>}
                     {ways.email && <a href={ways.email.href}><IconMail />{ways.email.label}</a>}
                   </p>
@@ -83,18 +80,19 @@ export default async function Landing() {
               </div>
               {board.length > 0 && (
                 <Tilt><div className="lp-board" data-reveal style={i(2)} data-testid="lp-board">
-                  <div className="lp-board-head"><b><span className="lp-dot" />Live inventory</b><span>today · {t.sites} {t.sites === 1 ? "site" : "sites"}</span></div>
+                  <div className="lp-board-head"><b><span className="lp-dot" />Live inventory</b><span>{t.sites} {t.sites === 1 ? "site" : "sites"} · today</span></div>
                   <ul>
                     {board.map((f, k) => (
                       <li key={f.key} style={i(k)}>
                         <span><b>{f.title}</b><small>{f.tagline}</small></span>
                         {f.status === "open" && <span className="lp-badge is-open">Open · {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
-                        {f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout · {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
+                        {f.status === "rotation" && <span className="lp-badge is-rotation">Buyout · {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
                         {f.status === "booked" && <span className="lp-badge">Booked</span>}
+                        <em>{f.cpm != null ? <>{cpmText(f.cpm)}<small>CPM</small></> : f.impressions > 0 ? <>{compact(f.impressions)}<small>IMPS</small></> : null}</em>
                       </li>
                     ))}
                   </ul>
-                  <div className="lp-board-foot"><span>Read from our ad system</span><a href="#formats" className="lp-ask">All formats <Arrow /></a></div>
+                  <div className="lp-board-foot"><span>Read from our ad system</span><a href="#inventory" className="lp-ask">By bundle <Arrow /></a></div>
                 </div></Tilt>
               )}
             </div>
@@ -113,19 +111,19 @@ export default async function Landing() {
 
         <section className="lp-sec lp-wrap" id="about">
           <span className="lp-eyebrow" data-reveal>Why direct</span>
-          <h2 className="lp-h2" data-reveal style={i(1)}>No resellers between you and <span className="lp-soft">the audience.</span></h2>
-          <div className="lp-why">
-            <div className="lp-card" data-spot data-reveal style={i(0)}>
+          <h2 className="lp-h2" data-reveal style={i(1)}>No resellers between you and the audience. <span className="lp-soft">You deal with the people who place the ad.</span></h2>
+          <div className="lp-why" data-reveal style={i(2)}>
+            <div className="lp-card">
               <span className="lp-ico"><svg viewBox="0 0 24 24" fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10.5 12 4l9 6.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg></span>
               <h3>Owned &amp; operated</h3>
               <p>We run every site ourselves. You talk to the people who actually place the ad, not to a reseller.</p>
             </div>
-            <div className="lp-card" data-spot data-reveal style={i(1)}>
+            <div className="lp-card">
               <span className="lp-ico"><svg viewBox="0 0 24 24" fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4" /></svg></span>
               <h3>Live availability</h3>
               <p>This page reads our own ad system. A placement marked open is open right now — no back-and-forth to find out.</p>
             </div>
-            <div className="lp-card" data-spot data-reveal style={i(2)}>
+            <div className="lp-card">
               <span className="lp-ico"><svg viewBox="0 0 24 24" fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M4 12h10M4 17h13" /><circle cx="18" cy="12" r="2" /></svg></span>
               <h3>Buy your way</h3>
               <p>A fixed placement for a flat rate, or by volume — CPM or per 1,000 visits. One site, one niche or the whole network.</p>
@@ -133,30 +131,43 @@ export default async function Landing() {
           </div>
         </section>
 
-        <Explorer niches={d.niches} sites={d.sites} formatTitle={formatTitle} />
+        <section className="lp-sec lp-wrap" id="inventory">
+          <div className="lp-head2">
+            <div>
+              <span className="lp-eyebrow" data-reveal>Inventory</span>
+              <h2 className="lp-h2" data-reveal style={i(1)}>Pick a bundle. <span className="lp-soft">See its sites, formats, volumes and CPM.</span></h2>
+            </div>
+            <p className="lp-lead" data-reveal style={i(2)}>A bundle is a group of sites with one audience. <b>Open</b> is a free placement today; <b>buyout</b> runs in rotation and can be taken over by a direct deal.</p>
+          </div>
+          <Explorer niches={d.niches} sites={d.sites} all={d.formats} meta={meta} totals={{ sites: t.sites, pageViews: t.pageViews }} geo={d.geo.slice(0, 4).map((g) => g.code)} />
+        </section>
 
         <section className="lp-sec lp-wrap" id="formats">
           <div className="lp-head2">
             <div>
               <span className="lp-eyebrow" data-reveal>Formats</span>
-              <h2 className="lp-h2" data-reveal style={i(1)}>Every placement on the page, <span className="lp-soft">yours to book.</span></h2>
+              <h2 className="lp-h2" data-reveal style={i(1)}>Every placement on the page. <span className="lp-soft">Here is where each one sits.</span></h2>
             </div>
-            <p className="lp-lead" data-reveal style={i(2)}>Availability comes straight from our inventory. <b>Open</b> is free today; <b>buyout</b> runs in rotation and can be taken over by a direct deal.</p>
+            <p className="lp-lead" data-reveal style={i(2)}>Figures are for the whole network over the last 30 days. For one bundle, open it in the inventory above.</p>
           </div>
           <div className="lp-formats" data-testid="lp-formats">
             {d.formats.map((f, k) => (
-              <article key={f.key} className="lp-card lp-format" data-spot data-reveal style={i(k % 3)} data-format={f.key} data-status={f.status}>
-                <FormatArt kind={f.key} />
-                <h3>{f.title}<small>{f.tagline}</small></h3>
-                <p>{f.description}</p>
-                <div className="lp-format-foot">
-                  {f.key === "other" && <span className="lp-badge">On request</span>}
-                  {f.key !== "other" && f.status === "open" && <span className="lp-badge is-open"><span className="lp-dot" />Open on {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
-                  {f.key !== "other" && f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout on {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
-                  {f.key !== "other" && f.status === "booked" && <span className="lp-badge">Booked now · ask for the next slot</span>}
-                  {f.key !== "other" && f.impressions > 0 && <span className="lp-vol"><b className="lp-num">{compact(f.impressions)}</b> impressions / mo</span>}
+              <article key={f.key} className="lp-card lp-format" data-reveal style={i(k % 4)} data-format={f.key} data-status={f.status}>
+                <div className="lp-art-box"><FormatArt kind={f.key} /></div>
+                <div className="lp-format-body">
+                  <h3>{f.title}
+                    {f.key === "other" ? <span className="lp-badge">On request</span>
+                      : f.status === "open" ? <span className="lp-badge is-open">Open</span> : f.status === "rotation" ? <span className="lp-badge is-rotation">Buyout</span> : <span className="lp-badge">Booked</span>}
+                  </h3>
+                  <p>{f.description}</p>
+                  {f.key !== "other" && (
+                    <dl>
+                      <div><dt>Impressions / mo</dt><dd>{f.impressions > 0 ? compact(f.impressions) : "—"}</dd></div>
+                      <div><dt>Avg. CPM</dt><dd>{f.cpm != null ? cpmText(f.cpm) : "on request"}</dd></div>
+                    </dl>
+                  )}
+                  <div className="lp-format-ask"><Ask pick={{ format: f.key }} /></div>
                 </div>
-                <div className="lp-format-ask"><Ask pick={{ format: f.key }} /></div>
               </article>
             ))}
           </div>
@@ -165,38 +176,38 @@ export default async function Landing() {
         {d.geo.length > 0 && (
           <section className="lp-sec lp-wrap" id="audience">
             <span className="lp-eyebrow" data-reveal>Audience</span>
-            <h2 className="lp-h2" data-reveal style={i(1)}>Where the traffic <span className="lp-soft">comes from.</span></h2>
+            <h2 className="lp-h2" data-reveal style={i(1)}>Where the traffic comes from. <span className="lp-soft">Last 30 days, all sites.</span></h2>
             <div className="lp-aud">
-              <div className="lp-card" data-spot data-reveal>
-                <h3>Top countries · share of page views, last 30 days</h3>
+              <div className="lp-card" data-reveal>
+                <h3>Top countries · share of page views</h3>
                 <div className="lp-geos" data-testid="lp-geo">
                   {d.geo.map((g) => (
                     <div key={g.code} className="lp-georow">
                       <code>{g.code}</code>
                       <div>{g.name}<div className="lp-bar" style={{ "--w": `${Math.max(2, (g.share / d.geo[0].share) * 100)}%` } as CSSProperties}><i /></div></div>
-                      <em className="lp-num">{(g.share * 100).toFixed(g.share < 0.1 ? 1 : 0)}%</em>
+                      <em>{(g.share * 100).toFixed(g.share < 0.1 ? 1 : 0)}%</em>
                     </div>
                   ))}
                 </div>
               </div>
               <div className="lp-side">
-                <div className="lp-card" data-spot data-reveal style={i(1)}>
+                <div className="lp-card" data-reveal style={i(1)}>
                   <h3>By tier</h3>
-                  <div className="lp-tiers">{d.tiers.map((x, k) => <i key={x.tier} style={{ "--w": x.share, "--c": TIER_COLOR[x.tier - 1] ?? "#666", "--i": k } as CSSProperties} />)}</div>
-                  <div className="lp-legend">{d.tiers.map((x) => <span key={x.tier} style={{ "--c": TIER_COLOR[x.tier - 1] ?? "#666" } as CSSProperties}><i />Tier {x.tier} <b className="lp-num">{Math.round(x.share * 100)}%</b></span>)}</div>
+                  <div className="lp-tiers">{d.tiers.map((x, k) => <i key={x.tier} style={{ "--w": x.share, "--c": TIER_COLOR[x.tier - 1] ?? "#e4e4e7", "--i": k } as CSSProperties} />)}</div>
+                  <div className="lp-legend">{d.tiers.map((x) => <span key={x.tier} style={{ "--c": TIER_COLOR[x.tier - 1] ?? "#e4e4e7" } as CSSProperties}><i />Tier {x.tier} <b>{Math.round(x.share * 100)}%</b></span>)}</div>
                 </div>
                 {t.countries > 1 && (
-                  <div className="lp-card" data-spot data-reveal style={i(2)} data-testid="lp-countries">
+                  <div className="lp-card" data-reveal style={i(2)} data-testid="lp-countries">
                     <h3>Reach</h3>
                     <div className="lp-big"><CountUp value={t.countries} kind="int" /><small>countries</small></div>
                     <p className="lp-fact">with traffic on our sites in the last 30 days</p>
                   </div>
                 )}
                 {d.devices.length > 0 && (
-                  <div className="lp-card" data-spot data-reveal style={i(3)}>
+                  <div className="lp-card" data-reveal style={i(3)}>
                     <h3>Devices</h3>
                     <div className="lp-big"><CountUp value={d.devices[0].share} kind="percent" /><small>{d.devices[0].key}</small></div>
-                    <div className="lp-legend">{d.devices.slice(1).map((x) => <span key={x.key}>{x.key} <b className="lp-num">{Math.round(x.share * 100)}%</b></span>)}</div>
+                    <div className="lp-legend">{d.devices.slice(1).map((x) => <span key={x.key}>{x.key} <b>{Math.round(x.share * 100)}%</b></span>)}</div>
                   </div>
                 )}
               </div>
@@ -206,7 +217,7 @@ export default async function Landing() {
 
         <section className="lp-sec lp-wrap" id="how">
           <span className="lp-eyebrow" data-reveal>How it works</span>
-          <h2 className="lp-h2" data-reveal style={i(1)}>From brief to live <span className="lp-soft">in three steps.</span></h2>
+          <h2 className="lp-h2" data-reveal style={i(1)}>From brief to live in three steps.</h2>
           <div className="lp-steps" data-reveal style={i(2)}>
             <div className="lp-step"><h3>Tell us the goal</h3><p>The offer, the geos and the formats you have in mind. A few lines are enough.</p></div>
             <div className="lp-step"><h3>Get a plan</h3><p>We match sites and placements to it and send rates and volumes for exactly that set.</p></div>
@@ -220,8 +231,8 @@ export default async function Landing() {
             <div className="lp-contact-in">
               <div>
                 <span className="lp-eyebrow">Contact</span>
-                <h2 className="lp-h2" style={{ fontSize: "clamp(30px, 3.6vw, 46px)" }}>Let&apos;s find your <span className="lp-soft">placement.</span></h2>
-                <p className="lp-lead">Message us directly or leave a brief. Either way you get a plan built for your offer:</p>
+                <h2 className="lp-h2" style={{ fontSize: "clamp(26px, 2.8vw, 34px)" }}>Let&apos;s find your placement.</h2>
+                <p className="lp-lead" style={{ fontSize: 15 }}>Message us directly or leave a brief. Either way you get a plan built for your offer:</p>
                 <ul className="lp-gets">
                   {["Rates for the exact sites and formats", "Monthly volumes by country", "What is open now and what can be bought out"].map((x) => (
                     <li key={x}><IconCheck />{x}</li>
