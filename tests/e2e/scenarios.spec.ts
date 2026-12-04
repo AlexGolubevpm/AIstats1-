@@ -772,7 +772,13 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   await expect(v.getByTestId("dmca-mail")).toHaveAttribute("href", /^mailto:ads@xhubtraffic\.com\?subject=DMCA/);
   const form = v.getByTestId("dmca-form");
   await expect(form.locator("select[name=domain]")).toHaveValue("japan-tube.demo");
+  // the form helps as it is filled: tips, a live count of the links, a checklist on the side
+  await expect(form.getByRole("note")).toHaveCount(3);
+  await expect(v.getByTestId("dmca-checklist")).toContainText("1 of 6"); // the site came preselected
+  await form.locator("textarea[name=urls]").fill("https://japan-tube.demo/video/1\njapan-tube.demo/video/2");
+  await expect(form.getByTestId("dmca-url-hint")).toContainText("1 entry is not a link");
   await form.locator("textarea[name=urls]").fill("https://japan-tube.demo/video/1\nhttps://japan-tube.demo/video/2");
+  await expect(form.getByTestId("dmca-url-hint")).toHaveText("2 links recognised");
   await form.locator("textarea[name=description]").fill("Our film «E2E» is uploaded without a licence");
   await v.waitForTimeout(3_100); // the form refuses posts faster than a person
   await form.getByRole("button", { name: "Send notice" }).click();
@@ -786,6 +792,8 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   await form.locator("input[name=goodFaith]").check();
   await form.locator("input[name=accuracy]").check();
   await form.locator("input[name=signature]").fill("E2E Legal");
+  await expect(v.getByTestId("dmca-checklist")).toContainText("6 of 6");
+  await expect(form).toContainText("Everything is in place");
   await form.getByRole("button", { name: "Send notice" }).click();
   await expect(v.getByTestId("dmca-done")).toContainText(/DMCA-\d{4}/);
   await visitor.close();
@@ -819,6 +827,13 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await v.goto("/");
   await expect(v.getByTestId("lp-live")).toContainText("Live inventory");
   await expect(v.getByTestId("lp-stats")).toContainText(/\d+(\.\d+)?[KMB]/); // monthly page views of the demo network
+  // the first screen already shows the inventory: formats with what is open today
+  await expect(v.getByTestId("lp-board")).toContainText("Popunder");
+  await expect(v.getByTestId("lp-board")).toContainText(/Open · \d+ sites?|Buyout · \d+ sites?/);
+  expect(await v.evaluate(() => getComputedStyle(document.querySelector(".lp")!).colorScheme)).toBe("light"); // a light page, by design
+  // the owner's logo, served to visitors without a session
+  await expect.poll(() => v.locator(".lp-nav .lp-logo img").evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect((await v.request.get("/brand/xhub-traffic.png")).headers()["content-type"]).toBe("image/png");
   const niches = v.getByTestId("lp-niches");
   for (const slug of ["jav", "hentai", "gay", "trans", "top"]) await expect(niches.locator(`[data-niche=${slug}]`)).toBeVisible();
   // a niche filters the sites

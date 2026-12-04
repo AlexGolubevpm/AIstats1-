@@ -49,7 +49,7 @@ describe("the public domain: the analytics is not shown to visitors", () => {
   const req = (path: string, cookie = false) => new NextRequest(new URL(path, "https://xhubtraffic.com"), { headers: cookie ? { cookie: "ts_session=x" } : {} });
   const status = (r: Response) => r.status;
   it("the landing, the DMCA form and the admin sign-in are open; any app page without a session is a 404, not a login redirect", () => {
-    for (const p of ["/", "/dmca", "/dmca?site=a.com", "/login/admin", "/api/health", "/api/leads", "/robots.txt"]) expect(proxy(req(p)).headers.get("x-middleware-next")).toBe("1");
+    for (const p of ["/", "/dmca", "/dmca?site=a.com", "/login/admin", "/api/health", "/api/leads", "/robots.txt", "/brand/xhub-mark.png", "/icon.png"]) expect(proxy(req(p)).headers.get("x-middleware-next")).toBe("1");
     for (const p of ["/overview", "/finance", "/complaints", "/login", "/settings/integrations"]) {
       const r = proxy(req(p));
       expect(status(r)).toBe(404);
