@@ -3,12 +3,16 @@
 // the last 30 days of traffic (rounded). No money, no deals, no word about the analytics behind /login/admin.
 import type { CSSProperties } from "react";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { compact, type FormatKey } from "@/server/domain/landing";
+import { compact, contactLinks, reachStat, type FormatKey } from "@/server/domain/landing";
 import { cachedLandingData } from "@/server/queries/landing";
 import { FormatArt } from "./_landing/art";
+import { Ask } from "./_landing/ask";
+import { LpDefs, LpFooter, LpNav } from "./_landing/chrome";
+import { Copy } from "./_landing/copy";
 import { CountUp } from "./_landing/count-up";
+import { ContactDock } from "./_landing/dock";
 import { Explorer } from "./_landing/explorer";
+import { Arrow, IconCheck, IconMail, IconTelegram } from "./_landing/icons";
 import { LeadForm } from "./_landing/lead-form";
 import { Motion } from "./_landing/motion";
 import "./_landing/landing.css";
@@ -22,35 +26,32 @@ export const metadata: Metadata = {
 
 const i = (n: number) => ({ "--i": n }) as CSSProperties;
 const TIER_COLOR = ["#8b7bff", "#c06bff", "#ff6bcb", "#ff9a8b", "#ffb86b"];
-const Arrow = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>;
+/** A headline word that rises out of its own line (the h1 reveals word by word). */
+const W = ({ n, children }: { n: number; children: React.ReactNode }) => <span className="lp-w" style={i(n)}><span>{children}</span></span>;
 
 export default async function Landing() {
   const d = await cachedLandingData();
   const t = d.totals;
   const formatTitle = Object.fromEntries(d.formats.map((f) => [f.key, f.title])) as Record<FormatKey, string>;
+  const reach = reachStat(t.tier1Share, t.countries);
   const stats = [
     t.pageViews > 0 && { v: <CountUp value={t.pageViews} />, l: "page views a month" },
     t.impressions > 0 && { v: <CountUp value={t.impressions} />, l: "ad impressions a month" },
     { v: <CountUp value={t.sites} kind="int" ms={900} />, l: "owned & operated sites" },
-    t.tier1Share > 0 ? { v: <CountUp value={t.tier1Share} kind="percent" />, l: "of traffic from Tier-1 countries" } : t.countries > 0 && { v: <CountUp value={t.countries} kind="int" />, l: "countries" },
+    reach?.kind === "tier1" ? { v: <CountUp value={reach.value} kind="percent" />, l: "of traffic from Tier-1 countries" } : reach && { v: <CountUp value={reach.value} kind="int" />, l: "countries reached" },
   ].filter(Boolean) as { v: React.ReactNode; l: string }[];
   const marquee = d.sites.map((s) => s.domain);
-  const openNow = d.formats.filter((f) => f.status === "open").length;
+  const openNow = t.openFormats;
+  const ways = contactLinks(d.contact);
+  const nav = [
+    d.niches.length > 0 && { href: "#niches", label: "Niches" }, { href: "#sites", label: "Sites" }, { href: "#formats", label: "Formats" },
+    d.geo.length > 0 && { href: "#audience", label: "Audience" }, { href: "#how", label: "How it works" }, { href: "#contact", label: "Contact" },
+  ].filter(Boolean) as { href: string; label: string }[];
   return (
     <div className="lp" lang="en">
-      <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden><defs><linearGradient id="lp-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#8b7bff" /><stop offset="0.55" stopColor="#ff6bcb" /><stop offset="1" stopColor="#ffb86b" /></linearGradient></defs></svg>
-      <noscript><style>{`.lp [data-reveal]{opacity:1;transform:none;filter:none}.lp-bar i,.lp-tiers i{transform:none}`}</style></noscript>
+      <LpDefs />
       <Motion />
-
-      <header className="lp-nav">
-        <div className="lp-wrap"><div className="lp-nav-in">
-          <a href="#top" className="lp-logo"><i />XHub Traffic</a>
-          <nav className="lp-links" aria-label="Sections">
-            {d.niches.length > 0 && <a href="#niches">Niches</a>}<a href="#sites">Sites</a><a href="#formats">Formats</a>{d.geo.length > 0 && <a href="#audience">Audience</a>}
-          </nav>
-          <a href="#contact" className="lp-btn lp-btn-primary lp-btn-sm">Get rates</a>
-        </div></div>
-      </header>
+      <LpNav home="#top" links={nav} cta={{ href: "#contact", label: "Get rates" }} email={ways.email} telegram={ways.telegram} />
 
       <main id="top">
         <section className="lp-hero">
@@ -58,7 +59,7 @@ export default async function Landing() {
           <div className="lp-grid" />
           <div className="lp-wrap">
             <span className="lp-pill" data-reveal data-testid="lp-live"><span className="lp-dot" />Live inventory{openNow > 0 && <> · <b>{openNow} {openNow === 1 ? "format" : "formats"} open now</b></>}</span>
-            <h1 className="lp-h1" data-reveal style={i(1)}>Adult traffic,<br />bought <span className="lp-serif lp-grad">direct.</span></h1>
+            <h1 className="lp-h1" data-reveal="words"><W n={0}>Adult</W> <W n={1}>traffic,</W><br /><W n={2}>bought</W> <W n={3}><span className="lp-serif lp-grad">direct.</span></W></h1>
             <p className="lp-sub" data-reveal style={i(2)}>
               XHub Traffic is the in-house ad desk of {t.sites} owned video {t.sites === 1 ? "site" : "sites"}{d.niches.length > 1 ? ` across ${d.niches.length} niches` : ""}.
               Pick the niche, the format and the geo — and buy straight from the publisher.
@@ -67,12 +68,19 @@ export default async function Landing() {
               <a href="#contact" className="lp-btn lp-btn-primary">Get rates <Arrow /></a>
               <a href="#formats" className="lp-btn">See what&apos;s open</a>
             </div>
-            <dl className="lp-stats" data-reveal style={i(4)} data-testid="lp-stats">
+            {(ways.telegram || ways.email) && (
+              <p className="lp-reach" data-reveal style={i(4)} data-testid="lp-reach">
+                or write to us directly:
+                {ways.telegram && <a href={ways.telegram.href} target="_blank" rel="noopener noreferrer"><IconTelegram />{ways.telegram.label}</a>}
+                {ways.email && <a href={ways.email.href}><IconMail />{ways.email.label}</a>}
+              </p>
+            )}
+            <dl className="lp-stats" data-reveal style={i(5)} data-testid="lp-stats">
               {stats.map((s) => <div key={s.l} className="lp-stat"><dd>{s.v}</dd><dt>{s.l}</dt></div>)}
             </dl>
           </div>
           {marquee.length >= 4 && (
-            <div className="lp-marquee" aria-hidden data-reveal style={i(5)}>
+            <div className="lp-marquee" aria-hidden data-reveal style={i(6)}>
               <div className="lp-marquee-track" style={{ "--dur": `${Math.max(30, marquee.length * 5)}s` } as CSSProperties}>
                 {[...marquee, ...marquee, ...marquee, ...marquee].map((m, k) => <span key={k}>{m}</span>)}
               </div>
@@ -115,11 +123,13 @@ export default async function Landing() {
                 <h3>{f.title}<small>{f.tagline}</small></h3>
                 <p>{f.description}</p>
                 <div className="lp-format-foot">
-                  {f.status === "open" && <span className="lp-badge is-open"><span className="lp-dot" />Open on {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
-                  {f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout on {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
-                  {f.status === "booked" && <span className="lp-badge">Fully booked · join the waitlist</span>}
-                  {f.impressions > 0 && <span className="lp-vol"><b className="lp-num">{compact(f.impressions)}</b> impressions / mo</span>}
+                  {f.key === "other" && <span className="lp-badge">On request</span>}
+                  {f.key !== "other" && f.status === "open" && <span className="lp-badge is-open"><span className="lp-dot" />Open on {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
+                  {f.key !== "other" && f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout on {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
+                  {f.key !== "other" && f.status === "booked" && <span className="lp-badge">Booked now · ask for the next slot</span>}
+                  {f.key !== "other" && f.impressions > 0 && <span className="lp-vol"><b className="lp-num">{compact(f.impressions)}</b> impressions / mo</span>}
                 </div>
+                <div className="lp-format-ask"><Ask pick={{ format: f.key }} /></div>
               </article>
             ))}
           </div>
@@ -160,7 +170,7 @@ export default async function Landing() {
           </section>
         )}
 
-        <section className="lp-sec lp-wrap">
+        <section className="lp-sec lp-wrap" id="how">
           <span className="lp-eyebrow" data-reveal>How it works</span>
           <h2 className="lp-h2" data-reveal style={i(1)}>From brief to live <span className="lp-serif lp-grad">in three steps.</span></h2>
           <div className="lp-steps" data-reveal style={i(2)}>
@@ -168,38 +178,36 @@ export default async function Landing() {
             <div className="lp-step"><h3>Get a plan</h3><p>We match sites and placements to it and send rates and volumes for exactly that set.</p></div>
             <div className="lp-step"><h3>Go live</h3><p>We place the creatives ourselves and stay on the line while the campaign runs.</p></div>
           </div>
+          <div className="lp-after" data-reveal style={i(3)}><a href="#contact" className="lp-btn lp-btn-primary">Send a brief <Arrow /></a>{ways.telegram && <a href={ways.telegram.href} target="_blank" rel="noopener noreferrer" className="lp-btn"><IconTelegram />Message on Telegram</a>}</div>
         </section>
 
-        <section className="lp-wrap" id="contact">
+        <section className="lp-wrap" id="contact" data-dock-hide>
           <div className="lp-contact" data-reveal>
             <div className="lp-contact-in">
               <div>
                 <span className="lp-eyebrow">Contact</span>
                 <h2 className="lp-h2" style={{ fontSize: "clamp(30px, 3.8vw, 48px)" }}>Let&apos;s find your <span className="lp-serif lp-grad">placement.</span></h2>
-                <p className="lp-lead">Tell us what you are promoting and where. We come back with a plan built for it:</p>
+                <p className="lp-lead">Message us directly or leave a brief. Either way you get a plan built for your offer:</p>
                 <ul className="lp-gets">
                   {["Rates for the exact sites and formats", "Monthly volumes by country", "What is open now and what can be bought out"].map((x) => (
-                    <li key={x}><svg viewBox="0 0 24 24" fill="none" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{x}</li>
+                    <li key={x}><IconCheck />{x}</li>
                   ))}
                 </ul>
-                {(d.contact.telegram || d.contact.email) && (
+                {(ways.telegram || ways.email) && (
                   <div className="lp-direct" data-testid="lp-direct">
-                    {d.contact.telegram && <a href={`https://t.me/${d.contact.telegram}`} target="_blank" rel="noopener noreferrer"><span><small>Telegram</small>@{d.contact.telegram}</span></a>}
-                    {d.contact.email && <a href={`mailto:${d.contact.email}`}><span><small>E-mail</small>{d.contact.email}</span></a>}
+                    {ways.telegram && <a href={ways.telegram.href} target="_blank" rel="noopener noreferrer" className="lp-way"><span className="lp-way-ico"><IconTelegram /></span><span><small>Telegram · fastest</small>{ways.telegram.label}</span><Arrow /></a>}
+                    {ways.email && <a href={ways.email.href} className="lp-way"><span className="lp-way-ico"><IconMail /></span><span><small>E-mail</small>{ways.email.label}</span><Copy text={ways.email.label} /></a>}
                   </div>
                 )}
               </div>
-              <LeadForm niches={d.niches.map((n) => ({ slug: n.slug, title: n.title, color: n.color }))} formats={d.formats.map((f) => ({ key: f.key, title: f.title }))} />
+              <LeadForm niches={d.niches.map((n) => ({ slug: n.slug, title: n.title, color: n.color }))} formats={d.formats.map((f) => ({ key: f.key, title: f.title }))} telegram={ways.telegram} />
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="lp-wrap lp-foot">
-        <span className="lp-logo" style={{ fontSize: 15 }}><i />XHub Traffic</span>
-        <span>© {new Date().getUTCFullYear()} · Adult traffic network · 18+</span>
-        <nav aria-label="Footer"><a href="#contact">Advertise</a><Link href="/dmca">DMCA</Link></nav>
-      </footer>
+      <ContactDock email={ways.email} telegram={ways.telegram} form={{ label: "Leave a brief", href: "#contact" }} />
+      <LpFooter links={[...nav, { href: "/dmca", label: "DMCA" }]} email={ways.email} telegram={ways.telegram} />
     </div>
   );
 }

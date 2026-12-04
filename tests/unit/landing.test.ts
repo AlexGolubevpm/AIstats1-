@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PLACEMENTS } from "@/server/domain/inventory";
-import { PUBLIC_FORMATS, availability, compact, normalizeLanding, publicFormat, roundPublic } from "@/server/domain/landing";
+import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, reachStat, roundPublic } from "@/server/domain/landing";
 import { leadAlert } from "@/server/services/landing";
 
 describe("the landing reads the inventory as an advertiser would", () => {
@@ -26,12 +26,28 @@ describe("the landing reads the inventory as an advertiser would", () => {
     expect(roundPublic(0)).toBe(0);
     expect([compact(115_432_198), compact(8_584_321), compact(1_049_000_000), compact(12_340), compact(640)]).toEqual(["115M", "8.58M", "1.05B", "12.3K", "640"]);
   });
+  it("the first screen boasts of Tier-1 only when it is large; otherwise of how many countries the network reaches", () => {
+    expect(reachStat(0.68, 150)).toEqual({ kind: "tier1", value: 0.68 });
+    expect(reachStat(0.4, 150)).toEqual({ kind: "tier1", value: 0.4 });
+    expect(reachStat(0.11, 187)).toEqual({ kind: "countries", value: 187 });
+    expect(reachStat(0, 1)).toBeNull();
+    expect(reachStat(0, 0)).toBeNull();
+  });
   it("settings: lists deduplicated, empty names dropped, Telegram as a bare username or nothing", () => {
     expect(normalizeLanding({ hiddenBundles: ["top", "top", 5], bundleTitles: { jav: " Japanese ", gay: "" }, hiddenSites: "x", email: " a@b.co ", telegram: "https://t.me/xhub_ads" }))
       .toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: [], email: "a@b.co", telegram: "xhub_ads" });
     expect(normalizeLanding({ telegram: "@ok_name" }).telegram).toBe("ok_name");
     expect(normalizeLanding({ telegram: "bad name!" }).telegram).toBeNull();
-    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: null, telegram: null });
+  });
+  it("contacts: the ad desk's own by default, the owner's once set, hidden once cleared; links carry the subject", () => {
+    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" });
+    expect(normalizeLanding({ hiddenBundles: ["top"] })).toMatchObject({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" }); // saved before contacts existed
+    expect(normalizeLanding({ email: "", telegram: null })).toMatchObject({ email: null, telegram: null }); // cleared on purpose
+    expect(contactLinks({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" })).toEqual({
+      email: { label: "ads@xhubtraffic.com", href: "mailto:ads@xhubtraffic.com?subject=Advertising%20on%20XHub%20Traffic" },
+      telegram: { label: "@daniil_xhubtraffic", href: "https://t.me/daniil_xhubtraffic" } });
+    expect(contactLinks({ email: null, telegram: null }, "DMCA notice")).toEqual({ email: null, telegram: null });
+    expect(contactLinks({ email: "a@b.co", telegram: null }, "DMCA notice").email?.href).toBe("mailto:a@b.co?subject=DMCA%20notice");
   });
   it("the alert of a request: who, what they want, the text; public input escaped", () => {
     const t = leadAlert({ number: 3, name: "<i>Ann</i>", company: "Ads & Co", email: "a@b.co", contact: "@ann", niches: ["jav"], formats: ["popunder", "native"], budget: "$1k – $5k / mo", message: "Dating offer, US" }, "https://x.test");

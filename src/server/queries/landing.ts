@@ -106,7 +106,7 @@ export async function landingData(db: PrismaClient, today = iso(new Date())): Pr
   return {
     period: { from, to },
     totals: { sites: sites.length, pageViews: roundPublic(pageViews), impressions: roundPublic([...fam.values()].reduce((a, f) => a + f.imps, 0)), countries: [...country.values()].filter((c) => c.loads >= 100).length,
-      tier1Share: geoLoads > 0 ? (tierLoads.get(1) ?? 0) / geoLoads : 0, openFormats: formats.filter((f) => f.status === "open").length },
+      tier1Share: geoLoads > 0 ? (tierLoads.get(1) ?? 0) / geoLoads : 0, openFormats: formats.filter((f) => f.status === "open" && f.key !== "other").length }, // «custom» is on request, not a format to count
     niches, sites, formats,
     geo: [...country].sort((a, b) => b[1].loads - a[1].loads).slice(0, 8).map(([code, c]) => ({ code, name: c.name, share: geoLoads > 0 ? c.loads / geoLoads : 0 })),
     tiers: [...tierLoads].sort((a, b) => a[0] - b[0]).map(([tier, loads]) => ({ tier, share: geoLoads > 0 ? loads / geoLoads : 0 })),

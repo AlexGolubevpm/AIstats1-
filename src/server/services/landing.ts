@@ -4,7 +4,7 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { sha256 } from "@/server/auth";
 import type { Config } from "@/server/config";
 import { RuleError } from "@/server/domain/errors";
-import { DEFAULT_LANDING, PUBLIC_FORMATS, normalizeLanding, type LandingSettings } from "@/server/domain/landing";
+import { DEFAULT_LANDING, PUBLIC_FORMATS, normalizeLanding, type LandingSettings, publicFormat } from "@/server/domain/landing";
 import { notifySlack } from "@/server/services/slack";
 import { notifyTelegram, type TgFetch } from "@/server/services/telegram";
 
@@ -14,6 +14,12 @@ export async function readLandingSettings(db: PrismaClient): Promise<LandingSett
   const row = await db.appSetting.findUnique({ where: { key: LANDING_KEY } });
   if (!row) return DEFAULT_LANDING;
   try { return normalizeLanding(JSON.parse(row.value)); } catch { return DEFAULT_LANDING; }
+}
+
+/** Places of the inventory whose name fits no public format: the landing shows them as «Custom placements». */
+export async function unknownPlaces(db: PrismaClient): Promise<string[]> {
+  const rows = await db.placement.findMany({ orderBy: { sortOrder: "asc" }, select: { title: true } });
+  return rows.map((p) => p.title).filter((t) => publicFormat(t) === "other");
 }
 
 export async function saveLandingSettings(db: PrismaClient, raw: unknown): Promise<LandingSettings> {

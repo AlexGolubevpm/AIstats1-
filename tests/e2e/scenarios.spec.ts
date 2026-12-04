@@ -768,6 +768,8 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   const v = await visitor.newPage();
   await v.goto("/dmca?site=japan-tube.demo");
   await expect(v.getByRole("heading", { name: "DMCA notice" })).toBeVisible();
+  await expect(v.locator(".lp .lp-nav").getByRole("link", { name: "XHub Traffic" })).toHaveAttribute("href", "/"); // the landing's own look and nav
+  await expect(v.getByTestId("dmca-mail")).toHaveAttribute("href", /^mailto:ads@xhubtraffic\.com\?subject=DMCA/);
   const form = v.getByTestId("dmca-form");
   await expect(form.locator("select[name=domain]")).toHaveValue("japan-tube.demo");
   await form.locator("textarea[name=urls]").fill("https://japan-tube.demo/video/1\nhttps://japan-tube.demo/video/2");
@@ -778,6 +780,7 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   await form.locator("input[name=email]").fill("legal@e2e.test");
   await form.locator("input[name=name]").fill("E2E Legal");
   await form.getByTestId("dmca-files").setInputFiles({ name: "proof.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 e2e") });
+  await expect(form.getByTestId("dmca-picked")).toContainText("proof.pdf");
   await form.getByRole("button", { name: "Send notice" }).click();
   await expect(form.getByText("Both statements are required for a DMCA notice")).toBeVisible();
   await form.locator("input[name=goodFaith]").check();
@@ -831,12 +834,27 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await expect(formats.locator("[data-format=popunder]")).toContainText("Popunder");
   await expect(formats.locator("[data-format=native]")).toHaveAttribute("data-status", /open|rotation|booked/);
   await expect(v.getByTestId("lp-geo")).toContainText(/\d+%/);
-  // the request
+  // every road leads to the ad desk: the first screen, the contact block, the footer and the dock that follows the page
+  await expect(v.getByTestId("lp-reach").getByRole("link", { name: "@daniil_xhubtraffic" })).toHaveAttribute("href", "https://t.me/daniil_xhubtraffic");
+  await expect(v.getByTestId("lp-direct").getByRole("link", { name: /ads@xhubtraffic\.com/ })).toHaveAttribute("href", /^mailto:ads@xhubtraffic\.com\?subject=/);
+  await expect(v.getByTestId("lp-foot-contacts")).toContainText("ads@xhubtraffic.com");
+  await formats.scrollIntoViewIfNeeded();
+  const dock = v.getByTestId("lp-dock");
+  await dock.getByRole("button", { name: "Talk to us" }).click();
+  await expect(dock.getByRole("link", { name: /Telegram · fastest/ })).toHaveAttribute("href", "https://t.me/daniil_xhubtraffic");
+  await expect(dock.getByRole("link", { name: /Leave a brief/ })).toBeVisible();
+  await v.keyboard.press("Escape");
+  // «Request rates» on a site and on a format brings the choice into the form
+  await niches.locator("[data-niche=trans]").click();
+  await sites.locator("article", { hasText: "trans-tube.demo" }).getByRole("button", { name: "Request rates" }).click();
+  await formats.locator("[data-format=native]").getByRole("button", { name: "Request rates" }).click();
   const form = v.getByTestId("lp-lead-form");
+  await expect(form.getByTestId("lp-lead-sites")).toContainText("trans-tube.demo");
+  await expect(form.getByRole("button", { name: "Native", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByRole("button", { name: "Trans", exact: true })).toHaveAttribute("aria-pressed", "true");
   await form.locator("input[name=name]").fill("E2E Buyer");
   await form.locator("input[name=company]").fill("E2E Media");
-  await form.getByRole("button", { name: "Trans" }).click();
-  await form.getByRole("button", { name: "Popunder" }).click();
+  await form.getByRole("button", { name: "Popunder", exact: true }).click();
   await form.locator("select[name=budget]").selectOption("$5k – $20k / mo");
   await form.locator("textarea[name=message]").fill("Dating offer, US and DE");
   await v.waitForTimeout(2_600); // the form drops posts faster than a person
@@ -851,7 +869,8 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   const row = page.getByTestId("lead-list").locator("li", { hasText: "buyer@e2e.test" });
   await expect(row).toContainText("E2E Buyer, E2E Media");
   await expect(row).toContainText("Ниши: Trans");
-  await expect(row).toContainText("Форматы: Popunder");
+  await expect(row).toContainText("Форматы: Native, Popunder");
+  await expect(row).toContainText("Sites: trans-tube.demo");
   await expect(row).toContainText("Dating offer, US and DE");
   await row.locator("textarea[name=note]").fill("Отправили прайс");
   await row.getByRole("button", { name: "Обработана" }).click();
@@ -861,6 +880,8 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   await expect(page.getByTestId("lead-list")).toContainText("Отправили прайс");
   // what the landing shows
   await page.goto("/settings/landing");
+  await expect(page.getByTestId("landing-contacts").locator("input[name=email]")).toHaveValue("ads@xhubtraffic.com");
+  await expect(page.getByTestId("landing-contacts").locator("input[name=telegram]")).toHaveValue("@daniil_xhubtraffic");
   await page.getByLabel("Показывать Топ-сайты").uncheck();
   await page.getByLabel("Публичное название JAV").fill("Japanese");
   await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@e2e.test");
@@ -876,6 +897,8 @@ test("landing: niches, sites, formats and volumes come from the system; a reques
   // back to the default for the other scenarios
   await page.getByLabel("Показывать Топ-сайты").check();
   await page.getByLabel("Публичное название JAV").fill("");
+  await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@xhubtraffic.com");
+  await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("@daniil_xhubtraffic");
   await page.getByRole("button", { name: "Сохранить" }).click();
   await expect(page.getByText("Лендинг обновлён").first()).toBeVisible();
 });

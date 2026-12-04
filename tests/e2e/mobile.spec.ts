@@ -54,9 +54,22 @@ test("mobile: the landing fits the phone — nothing overflows, the niches filte
     expect(over, `${where} overflows by ${over}px`).toBeLessThanOrEqual(1);
   };
   await fits("landing");
+  // the sections live behind the burger; a tap on one closes the sheet
+  const menu = page.locator(".lp-menu");
+  await menu.locator("summary").tap();
+  await expect(menu.getByRole("link", { name: "@daniil_xhubtraffic" })).toBeVisible();
+  await menu.getByRole("link", { name: "Formats" }).tap();
+  await expect(menu.locator(".lp-sheet")).toBeHidden();
+  await expect(page.getByTestId("lp-formats")).toBeInViewport();
   await page.getByTestId("lp-niches").locator("[data-niche=gay]").tap();
   await expect(page.getByTestId("lp-sites").locator("article")).toHaveCount(3);
   await page.getByTestId("lp-lead-form").scrollIntoViewIfNeeded();
   await expect(page.getByTestId("lp-lead-form").getByRole("button", { name: "Get rates" })).toBeVisible();
   await fits("landing after scroll");
+  // the DMCA form speaks the same language and fits too
+  await page.goto("/dmca");
+  await expect(page.getByRole("heading", { name: "DMCA notice" })).toBeVisible();
+  await fits("dmca");
+  await page.getByTestId("dmca-form").getByRole("button", { name: "Send notice" }).scrollIntoViewIfNeeded();
+  await fits("dmca after scroll");
 });
