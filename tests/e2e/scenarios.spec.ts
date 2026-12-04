@@ -8,9 +8,10 @@ test("1. password login at /login/admin → overview with non-empty KPIs; withou
   expect((await request.get("/api/export/month?month=2026-09")).status()).toBe(401);
   for (const p of ["/finance", "/overview", "/login", "/complaints"]) expect((await request.get(p, { maxRedirects: 0 })).status()).toBe(404);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "XHub Traffic" })).toBeVisible();
-  await expect(page.locator("body")).not.toContainText(/TubeStat|Сводка|Войти/);
-  await expect(page).toHaveTitle("XHub Traffic");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Adult traffic");
+  await expect(page.locator("body")).not.toContainText(/TubeStat|Сводка|Войти|Выручка|Маржа/); // the landing shows reach, never the books
+  await expect(page).toHaveTitle(/^XHub Traffic/);
+  expect(await (await request.get("/robots.txt")).text()).toContain("Disallow: /");
   await login(page);
   await expect(page).toHaveURL(/\/overview$/);
   await expect(page.getByRole("heading", { name: "Сводка" })).toBeVisible();
@@ -806,6 +807,77 @@ test("DMCA: the form opens on the site the visitor came from, takes URLs, a file
   await page.goto("/complaints?status=CLOSED");
   await expect(page.getByTestId("dmca-list")).toContainText("Контент удалён");
   await expect(page.getByTestId("dmca-tabs")).toContainText("Новые 0");
+});
+
+test("landing: niches, sites, formats and volumes come from the system; a request lands in «Заявки»; the owner hides a bundle, renames a niche, sets contacts", async ({ page, browser }) => {
+  // an advertiser without a session
+  const visitor = await browser.newContext();
+  const v = await visitor.newPage();
+  await v.goto("/");
+  await expect(v.getByTestId("lp-live")).toContainText("Live inventory");
+  await expect(v.getByTestId("lp-stats")).toContainText(/\d+(\.\d+)?[KMB]/); // monthly page views of the demo network
+  const niches = v.getByTestId("lp-niches");
+  for (const slug of ["jav", "hentai", "gay", "trans", "top"]) await expect(niches.locator(`[data-niche=${slug}]`)).toBeVisible();
+  // a niche filters the sites
+  await niches.locator("[data-niche=trans]").click();
+  const sites = v.getByTestId("lp-sites");
+  await expect(sites.locator("article")).toHaveCount(2);
+  await expect(sites).toContainText("trans-tube.demo");
+  await expect(sites).not.toContainText("japan-tube.demo");
+  await v.getByTestId("lp-filter").getByRole("button", { name: "All niches" }).click();
+  await expect(sites).toContainText("japan-tube.demo");
+  // formats of the inventory, each with what is free
+  const formats = v.getByTestId("lp-formats");
+  await expect(formats.locator("[data-format=popunder]")).toContainText("Popunder");
+  await expect(formats.locator("[data-format=native]")).toHaveAttribute("data-status", /open|rotation|booked/);
+  await expect(v.getByTestId("lp-geo")).toContainText(/\d+%/);
+  // the request
+  const form = v.getByTestId("lp-lead-form");
+  await form.locator("input[name=name]").fill("E2E Buyer");
+  await form.locator("input[name=company]").fill("E2E Media");
+  await form.getByRole("button", { name: "Trans" }).click();
+  await form.getByRole("button", { name: "Popunder" }).click();
+  await form.locator("select[name=budget]").selectOption("$5k – $20k / mo");
+  await form.locator("textarea[name=message]").fill("Dating offer, US and DE");
+  await v.waitForTimeout(2_600); // the form drops posts faster than a person
+  await form.getByRole("button", { name: "Get rates" }).click();
+  await expect(form.getByText("Enter a valid e-mail: we reply there")).toBeVisible();
+  await form.locator("input[name=email]").fill("buyer@e2e.test");
+  await form.getByRole("button", { name: "Get rates" }).click();
+  await expect(v.getByTestId("lp-lead-done")).toContainText(/REQ-\d{4}/);
+  // the team
+  await login(page, "/leads");
+  await expect(page.locator("aside").getByRole("link", { name: /Заявки/ })).toBeVisible();
+  const row = page.getByTestId("lead-list").locator("li", { hasText: "buyer@e2e.test" });
+  await expect(row).toContainText("E2E Buyer, E2E Media");
+  await expect(row).toContainText("Ниши: Trans");
+  await expect(row).toContainText("Форматы: Popunder");
+  await expect(row).toContainText("Dating offer, US and DE");
+  await row.locator("textarea[name=note]").fill("Отправили прайс");
+  await row.getByRole("button", { name: "Обработана" }).click();
+  await expect(page.getByText("Заявка обработана")).toBeVisible();
+  await expect(page.getByTestId("lead-tabs")).toContainText("Новые 0");
+  await page.goto("/leads?status=DONE");
+  await expect(page.getByTestId("lead-list")).toContainText("Отправили прайс");
+  // what the landing shows
+  await page.goto("/settings/landing");
+  await page.getByLabel("Показывать Топ-сайты").uncheck();
+  await page.getByLabel("Публичное название JAV").fill("Japanese");
+  await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@e2e.test");
+  await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("https://t.me/xhub_e2e");
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByText("Лендинг обновлён")).toBeVisible();
+  await v.reload();
+  await expect(niches.locator("[data-niche=top]")).toHaveCount(0);
+  await expect(niches.locator("[data-niche=jav]")).toContainText("Japanese");
+  await expect(v.getByTestId("lp-direct")).toContainText("ads@e2e.test");
+  await expect(v.getByTestId("lp-direct").getByRole("link", { name: /@xhub_e2e/ })).toHaveAttribute("href", "https://t.me/xhub_e2e");
+  await visitor.close();
+  // back to the default for the other scenarios
+  await page.getByLabel("Показывать Топ-сайты").check();
+  await page.getByLabel("Публичное название JAV").fill("");
+  await page.getByRole("button", { name: "Сохранить" }).click();
+  await expect(page.getByText("Лендинг обновлён").first()).toBeVisible();
 });
 
 test("site page: KPI cards compare with the bundle and the network, «Динамика» draws the cut by day, «Качество данных» lists the sources", async ({ page }) => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { dmcaBlock, type DigestData } from "@/lib/digest";
+import robots from "@/app/robots";
 import { proxy } from "@/proxy";
 import { dmcaAlert, dmcaNo, parseUrls, pickDomain } from "@/server/services/dmca";
 
@@ -48,7 +49,7 @@ describe("the public domain: the analytics is not shown to visitors", () => {
   const req = (path: string, cookie = false) => new NextRequest(new URL(path, "https://xhubtraffic.com"), { headers: cookie ? { cookie: "ts_session=x" } : {} });
   const status = (r: Response) => r.status;
   it("the landing, the DMCA form and the admin sign-in are open; any app page without a session is a 404, not a login redirect", () => {
-    for (const p of ["/", "/dmca", "/dmca?site=a.com", "/login/admin", "/api/health"]) expect(proxy(req(p)).headers.get("x-middleware-next")).toBe("1");
+    for (const p of ["/", "/dmca", "/dmca?site=a.com", "/login/admin", "/api/health", "/api/leads", "/robots.txt"]) expect(proxy(req(p)).headers.get("x-middleware-next")).toBe("1");
     for (const p of ["/overview", "/finance", "/complaints", "/login", "/settings/integrations"]) {
       const r = proxy(req(p));
       expect(status(r)).toBe(404);
@@ -57,5 +58,9 @@ describe("the public domain: the analytics is not shown to visitors", () => {
     expect(status(proxy(req("/api/export/month")))).toBe(401);
     expect(proxy(req("/api/metrika/oauth/callback?code=1")).headers.get("location")).toContain("/login/admin?next=");
     expect(proxy(req("/finance", true)).headers.get("x-middleware-next")).toBe("1");
+    expect(status(proxy(req("/leads")))).toBe(404); // the requests the landing brings are the team's
+  });
+  it("crawlers are let onto the landing and the DMCA form only", () => {
+    expect(robots()).toEqual({ rules: [{ userAgent: "*", allow: ["/$", "/dmca"], disallow: "/" }] });
   });
 });

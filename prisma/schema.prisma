@@ -1043,3 +1043,32 @@ model DmcaFile {
 
   @@index([complaintId])
 }
+
+// ---------- Advertiser requests from the landing (ADR 0025) ----------
+
+enum LeadStatus {
+  NEW
+  DONE
+}
+
+// «Get rates» on xhubtraffic.com: who wants to buy what. Public input: stored as typed, shown escaped.
+model Lead {
+  id        String     @id @default(cuid())
+  number    Int        @unique @default(autoincrement())
+  name      String
+  company   String?
+  email     String
+  contact   String? // Telegram / Skype / other messenger
+  niches    Json // string[] — niche slugs the advertiser picked
+  formats   Json // string[] — format keys
+  budget    String?
+  message   String
+  status    LeadStatus @default(NEW)
+  note      String?
+  ipHash    String
+  createdAt DateTime   @default(now())
+  handledAt DateTime?
+
+  @@index([status, createdAt])
+  @@index([ipHash, createdAt])
+}

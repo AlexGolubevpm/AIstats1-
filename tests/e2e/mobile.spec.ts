@@ -4,7 +4,7 @@ import { login } from "./helpers";
 // Phone layout: the sidebar is a drawer behind a top bar, nothing overflows the viewport sideways.
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-const PAGES = ["/overview", "/finance", "/forecast", "/sites", "/geo", "/buying", "/deals", "/deals?tab=payments", "/inventory", "/alerts", "/hypotheses", "/settings/sites", "/settings/bundles", "/settings/networks", "/settings/costs", "/settings/integrations", "/settings/access"];
+const PAGES = ["/overview", "/finance", "/forecast", "/sites", "/geo", "/buying", "/deals", "/deals?tab=payments", "/inventory", "/alerts", "/hypotheses", "/settings/sites", "/settings/bundles", "/settings/networks", "/settings/costs", "/settings/integrations", "/settings/access", "/settings/landing", "/leads"];
 
 test("mobile: drawer menu, no horizontal overflow on every page", async ({ page }) => {
   await login(page, "/sites");
@@ -43,4 +43,20 @@ test("mobile: drawer menu, no horizontal overflow on every page", async ({ page 
   await page.goto("/overview");
   await page.getByRole("button", { name: /\d{2}\.\d{2}\.\d{4} — \d{2}\.\d{2}\.\d{4}/ }).click();
   await expect(page.getByRole("button", { name: "Применить" })).toBeVisible();
+});
+
+test("mobile: the landing fits the phone — nothing overflows, the niches filter the sites, the request form is reachable", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Adult traffic");
+  const fits = async (where: string) => {
+    const { vw, over } = await page.evaluate(() => ({ vw: window.innerWidth, over: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth }));
+    expect(vw, `${where}: layout zoomed out`).toBe(390);
+    expect(over, `${where} overflows by ${over}px`).toBeLessThanOrEqual(1);
+  };
+  await fits("landing");
+  await page.getByTestId("lp-niches").locator("[data-niche=gay]").tap();
+  await expect(page.getByTestId("lp-sites").locator("article")).toHaveCount(3);
+  await page.getByTestId("lp-lead-form").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("lp-lead-form").getByRole("button", { name: "Get rates" })).toBeVisible();
+  await fits("landing after scroll");
 });

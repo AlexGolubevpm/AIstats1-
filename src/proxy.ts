@@ -4,7 +4,7 @@
 // is not advertised: without a session its pages answer 404 — the way in is /login/admin.
 import { NextResponse, type NextRequest } from "next/server";
 
-export const PUBLIC = ["/login/admin", "/dmca", "/api/dmca", "/api/health", "/api/mcp"];
+export const PUBLIC = ["/login/admin", "/dmca", "/api/dmca", "/api/leads", "/robots.txt", "/api/health", "/api/mcp"];
 export const LOGIN = "/login/admin";
 
 export function proxy(req: NextRequest) {
