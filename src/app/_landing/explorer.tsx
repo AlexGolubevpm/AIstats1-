@@ -35,6 +35,7 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
     { slug: ALL, title: "All network", sites: totals.sites, views: totals.pageViews }, ...niches.map((n) => ({ slug: n.slug, title: n.title, color: n.color, sites: n.sites, views: n.pageViews })),
   ];
   const anyCpm = lines.some((l) => l.cpm != null);
+  const top = Math.max(1, ...lines.map((l) => l.impressions)); // the widest bar: the format that shows most
   return (
     <MotionConfig reducedMotion="user"><LazyMotion features={domMax}>
       <div className="lp-inv" data-reveal style={{ "--i": 2 } as React.CSSProperties}>
@@ -49,7 +50,7 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
           ))}
         </div>
         <AnimatePresence mode="wait" initial={false}>
-          <m.div key={sel} className="lp-pane" role="tabpanel" data-testid="lp-pane" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
+          <m.div key={sel} className="lp-pane" role="tabpanel" data-testid="lp-pane" style={niche ? ({ "--c": niche.color } as React.CSSProperties) : undefined} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
             <div className="lp-pane-head">
               <div>
                 <h3>{head.title}</h3>
@@ -67,13 +68,13 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
               <table className="lp-table" data-testid="lp-bundle-formats">
                 <thead><tr><th>Format</th><th className="hide-sm">Availability</th><th className="r hide-sm">Sites</th><th className="r">Impr.<span className="hide-sm"> / mo</span></th><th className="r"><span className="hide-sm">Avg. </span>CPM</th><th className="act hide-sm" aria-label="Request" /></tr></thead>
                 <tbody>
-                  {lines.map((f) => (
-                    <tr key={f.key} data-format={f.key} data-status={f.status}>
+                  {lines.map((f, k) => (
+                    <tr key={f.key} data-format={f.key} data-status={f.status} style={{ "--i": k } as React.CSSProperties}>
                       <td><b>{meta[f.key].title}</b><small className="hide-sm">{meta[f.key].tagline}</small><span className="only-sm"><Status f={f} /></span></td>
                       <td className="hide-sm"><Status f={f} /></td>
                       <td className="r hide-sm">{f.sites}</td>
-                      <td className="r">{f.impressions > 0 ? compact(f.impressions) : <span className="na">—</span>}</td>
-                      <td className="r" data-cpm>{f.cpm != null ? cpmText(f.cpm) : <span className="na">on request</span>}</td>
+                      <td className="r">{f.impressions > 0 ? <>{compact(f.impressions)}<span className="lp-share" style={{ "--w": `${Math.max(4, Math.round((f.impressions / top) * 100))}%` } as React.CSSProperties}><i /></span></> : <span className="na">—</span>}</td>
+                      <td className="r" data-cpm>{f.cpm != null ? <span className="lp-cpm">{cpmText(f.cpm)}</span> : <span className="na">on request</span>}</td>
                       <td className="act hide-sm"><Ask pick={{ format: f.key, niche: niche?.slug }}>Request</Ask></td>
                     </tr>
                   ))}
@@ -91,8 +92,8 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
                 <table className="lp-table" data-testid="lp-bundle-sites">
                   <thead><tr><th>Site</th><th className="r">Page views / mo</th><th className="hide-sm">Top geo</th><th>Open now</th><th className="act hide-sm" aria-label="Request" /></tr></thead>
                   <tbody>
-                    {shown.map((s) => (
-                      <tr key={s.domain} data-site={s.domain}>
+                    {shown.map((s, k) => (
+                      <tr key={s.domain} data-site={s.domain} style={{ "--i": Math.min(k, 10) } as React.CSSProperties}>
                         <td className="site">{s.domain}</td>
                         <td className="r">{s.pageViews > 0 ? compact(s.pageViews) : <span className="na">—</span>}</td>
                         <td className="hide-sm lp-mono" style={{ fontSize: 12.5, color: "var(--fg-2)" }}>{s.topGeo.join(" · ") || "—"}</td>

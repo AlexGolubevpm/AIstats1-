@@ -26,7 +26,10 @@ export const metadata: Metadata = {
 };
 
 const i = (n: number) => ({ "--i": n }) as CSSProperties;
-const TIER_COLOR = ["#0a0a0b", "#52525b", "#8e8e99", "#c4c4cc", "#e4e4e7"]; // one ink, lighter with every tier
+const TIER_COLOR = ["#f23a35", "#ff7a45", "#f6b340", "#6d7cff", "#c4c4cc"]; // the brand's warm colours for the top tiers, cooler and quieter below
+/** Each format has its own hue: in its drawing, in the glow under the cursor, in the lift of its card. */
+const HUE: Record<FormatKey, string> = { popunder: "#f23a35", banner: "#ff7a45", native: "#e59a12", video: "#6d7cff", slider: "#a66bff", links: "#16a364", bars: "#0ea5b7", push: "#f0508a", other: "#8e8e99" };
+const SPARK = [42, 58, 50, 72, 64, 86, 100];
 /** A headline word that rises out of its own line (the h1 reveals word by word). */
 const W = ({ n, children }: { n: number; children: React.ReactNode }) => <span className="lp-w" style={i(n)}><span>{children}</span></span>;
 
@@ -57,12 +60,13 @@ export default async function Landing() {
 
       <main id="top">
         <section className="lp-hero">
+          <div className="lp-ribbon" aria-hidden />
           <div className="lp-grid" />
           <div className="lp-wrap">
             <div className="lp-hero-in">
               <div>
                 <span className="lp-pill" data-reveal data-testid="lp-live"><span className="lp-dot" />Live inventory{openNow > 0 && <> · <b>{openNow} {openNow === 1 ? "format" : "formats"} open now</b></>}</span>
-                <h1 className="lp-h1" data-reveal="words"><W n={0}>Adult</W> <W n={1}>traffic,</W><br /><W n={2}><span className="lp-soft">bought</span></W> <W n={3}><span className="lp-soft">direct.</span></W></h1>
+                <h1 className="lp-h1" data-reveal="words"><W n={0}>Adult</W> <W n={1}>traffic,</W><br /><W n={2}>bought</W> <W n={3}><span className="lp-grad">direct.</span></W></h1>
                 <p className="lp-sub" data-reveal style={i(2)}>
                   XHub Traffic is the in-house ad desk of {t.sites} owned video {t.sites === 1 ? "site" : "sites"}{d.niches.length > 1 ? ` across ${d.niches.length} niches` : ""}.
                   Pick the niche, the format and the geo — and buy straight from the publisher.
@@ -79,6 +83,9 @@ export default async function Landing() {
                 )}
               </div>
               {board.length > 0 && (
+                <div className="lp-stage">
+                {openNow > 0 && <div className="lp-float a" aria-hidden><span className="lp-dot" /><span><b>{openNow} {openNow === 1 ? "format" : "formats"}</b>open right now</span></div>}
+                {t.pageViews > 0 && <div className="lp-float b" aria-hidden><span className="lp-spark">{SPARK.map((h, k) => <i key={k} style={{ "--h": `${h}%`, "--k": k } as CSSProperties} />)}</span><span><b>{compact(t.pageViews)}</b>page views / month</span></div>}
                 <Tilt><div className="lp-board" data-reveal style={i(2)} data-testid="lp-board">
                   <div className="lp-board-head"><b><span className="lp-dot" />Live inventory</b><span>{t.sites} {t.sites === 1 ? "site" : "sites"} · today</span></div>
                   <ul>
@@ -94,6 +101,7 @@ export default async function Landing() {
                   </ul>
                   <div className="lp-board-foot"><span>Read from our ad system</span><a href="#inventory" className="lp-ask">By bundle <Arrow /></a></div>
                 </div></Tilt>
+                </div>
               )}
             </div>
             <dl className="lp-stats" data-reveal style={i(5)} data-testid="lp-stats">
@@ -132,6 +140,7 @@ export default async function Landing() {
         </section>
 
         <section className="lp-sec lp-wrap" id="inventory">
+          <i className="lp-orb" aria-hidden style={{ right: "-10%", top: "4%" }} />
           <div className="lp-head2">
             <div>
               <span className="lp-eyebrow" data-reveal>Inventory</span>
@@ -143,6 +152,7 @@ export default async function Landing() {
         </section>
 
         <section className="lp-sec lp-wrap" id="formats">
+          <i className="lp-orb" aria-hidden style={{ left: "-12%", top: "18%", "--oc": "#8f9bff" } as CSSProperties} />
           <div className="lp-head2">
             <div>
               <span className="lp-eyebrow" data-reveal>Formats</span>
@@ -152,7 +162,7 @@ export default async function Landing() {
           </div>
           <div className="lp-formats" data-testid="lp-formats">
             {d.formats.map((f, k) => (
-              <article key={f.key} className="lp-card lp-format" data-reveal style={i(k % 4)} data-format={f.key} data-status={f.status}>
+              <article key={f.key} className="lp-card lp-format" data-spot data-reveal style={{ "--i": k % 4, "--h": HUE[f.key] } as CSSProperties} data-format={f.key} data-status={f.status}>
                 <div className="lp-art-box"><FormatArt kind={f.key} /></div>
                 <div className="lp-format-body">
                   <h3>{f.title}
@@ -175,6 +185,7 @@ export default async function Landing() {
 
         {d.geo.length > 0 && (
           <section className="lp-sec lp-wrap" id="audience">
+            <i className="lp-orb" aria-hidden style={{ right: "-6%", top: "30%", "--oc": "#ffb648" } as CSSProperties} />
             <span className="lp-eyebrow" data-reveal>Audience</span>
             <h2 className="lp-h2" data-reveal style={i(1)}>Where the traffic comes from. <span className="lp-soft">Last 30 days, all sites.</span></h2>
             <div className="lp-aud">
