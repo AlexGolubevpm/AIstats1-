@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/server/db";
 import { dropLandingCache } from "@/server/queries/landing";
+import { PUBLIC_FORMATS } from "@/server/domain/landing";
 import { saveLandingSettings, updateLead } from "@/server/services/landing";
 import { requireSession } from "@/server/session";
 import { guarded, opt, str, type ActionResult } from "./result";
@@ -18,6 +19,8 @@ export async function saveLandingAction(_: ActionResult, f: FormData): Promise<A
       bundleTitles: Object.fromEntries(bundles.map((b) => [b.slug, str(f, `title:${b.slug}`)])),
       hiddenSites: sites.filter((s) => f.get(`site:${s.domain}`) !== "1").map((s) => s.domain),
       showCpm: f.get("showCpm") === "1",
+      siteTitles: Object.fromEntries(sites.map((s) => [s.domain, str(f, `name:${s.domain}`)])),
+      rates: Object.fromEntries(PUBLIC_FORMATS.map((p) => [p.key, str(f, `rate:${p.key}`).replace(",", ".")])),
     });
     dropLandingCache();
     revalidatePath("/settings/landing"); revalidatePath("/");

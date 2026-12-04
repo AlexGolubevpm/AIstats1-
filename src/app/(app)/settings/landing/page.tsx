@@ -2,6 +2,7 @@
 // sites; either can be hidden, a niche can get a public name. Contacts appear next to the request form.
 import { Section } from "@/components/ui/card";
 import { db } from "@/server/db";
+import { PUBLIC_FORMATS, siteName } from "@/server/domain/landing";
 import { readLandingSettings, unknownPlaces } from "@/server/services/landing";
 import { LandingForm } from "./client";
 
@@ -9,7 +10,7 @@ export default async function LandingSettingsPage() {
   const [s, unknown, bundles, sites] = await Promise.all([
     readLandingSettings(db), unknownPlaces(db),
     db.bundle.findMany({ orderBy: { title: "asc" }, include: { _count: { select: { sites: true } } } }),
-    db.site.findMany({ where: { status: { not: "ARCHIVED" } }, orderBy: { domain: "asc" }, select: { domain: true, status: true } }),
+    db.site.findMany({ where: { status: { not: "ARCHIVED" } }, orderBy: { domain: "asc" }, select: { domain: true, status: true, title: true } }),
   ]);
   return (
     <Section title="Лендинг" sub="Что видят рекламодатели на главной xhubtraffic.com. Ниши — это бандлы, объёмы и свободные форматы берутся из системы сами. Денег, дилов и покупателей на лендинге нет. Изменения видны сразу">
@@ -19,8 +20,9 @@ export default async function LandingSettingsPage() {
         </p>
       )}
       <LandingForm email={s.email ?? ""} telegram={s.telegram ?? ""} showCpm={s.showCpm}
+        rates={PUBLIC_FORMATS.filter((p) => p.key !== "other").map((p) => ({ key: p.key, title: p.title, value: s.rates[p.key] != null ? String(s.rates[p.key]) : "" }))}
         bundles={bundles.map((b) => ({ slug: b.slug, title: b.title, color: b.color, sites: b._count.sites, shown: !s.hiddenBundles.includes(b.slug), publicTitle: s.bundleTitles[b.slug] ?? "" }))}
-        sites={sites.map((x) => ({ domain: x.domain, paused: x.status !== "ACTIVE", shown: !s.hiddenSites.includes(x.domain) }))} />
+        sites={sites.map((x) => ({ domain: x.domain, paused: x.status !== "ACTIVE", shown: !s.hiddenSites.includes(x.domain), name: siteName(x.domain, x.title), publicName: s.siteTitles[x.domain] ?? "" }))} />
     </Section>
   );
 }

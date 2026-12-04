@@ -3,10 +3,10 @@ import { ActionForm, FormField } from "@/components/forms/action-form";
 import { Input } from "@/components/ui/input";
 import { saveLandingAction } from "@/server/actions/landing";
 
-export function LandingForm({ email, telegram, showCpm, bundles, sites }: {
-  email: string; telegram: string; showCpm: boolean;
+export function LandingForm({ email, telegram, showCpm, rates, bundles, sites }: {
+  email: string; telegram: string; showCpm: boolean; rates: { key: string; title: string; value: string }[];
   bundles: { slug: string; title: string; color: string; sites: number; shown: boolean; publicTitle: string }[];
-  sites: { domain: string; paused: boolean; shown: boolean }[];
+  sites: { domain: string; paused: boolean; shown: boolean; name: string; publicName: string }[];
 }) {
   return (
     <ActionForm action={saveLandingAction} submit="Сохранить" submitSize="sm" className="flex flex-col gap-6">
@@ -18,6 +18,13 @@ export function LandingForm({ email, telegram, showCpm, bundles, sites }: {
         <input type="checkbox" name="showCpm" value="1" defaultChecked={showCpm} className="mt-1" />
         <span>Показывать средний CPM по форматам<span className="block text-xs text-muted">Сколько места формата заработали на 1000 показов в ротации сеток за 30 дней, округлённо. Деньги прямых сделок в расчёт не входят. Без галочки вместо ставки — «on request».</span></span>
       </label>
+      <div data-testid="landing-rates">
+        <h3 className="text-sm font-medium">Ставки CPM по форматам</h3>
+        <p className="mt-1 text-xs text-muted">Ваша цена за 1000 показов, $. На лендинге она стоит вместо среднего CPM с пометкой «from». Пусто — показывается средний CPM ротации (если он не меньше $0.10 и галочка выше включена), иначе «on request».</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {rates.map((r) => <FormField key={r.key} name={`rate:${r.key}`} label={r.title}><Input name={`rate:${r.key}`} inputMode="decimal" defaultValue={r.value} placeholder="—" className="h-8" /></FormField>)}
+        </div>
+      </div>
       <div>
         <h3 className="text-sm font-medium">Ниши (бандлы)</h3>
         <p className="mt-1 text-xs text-muted">Снимите галочку у служебных бандлов («Топ-сайты» и т. п.). Публичное название — как ниша называется на лендинге; пусто — как бандл.</p>
@@ -33,11 +40,14 @@ export function LandingForm({ email, telegram, showCpm, bundles, sites }: {
       </div>
       <div>
         <h3 className="text-sm font-medium">Сайты</h3>
-        <p className="mt-1 text-xs text-muted">Сайт без галочки не попадает ни в список, ни в цифры лендинга. Сайты на паузе и в архиве не показываются никогда.</p>
-        <ul className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3" data-testid="landing-sites">
+        <p className="mt-1 text-xs text-muted">Сайт без галочки не попадает ни в список, ни в цифры лендинга. Сайты на паузе и в архиве не показываются никогда. Название — как сайт называется на лендинге; пусто — как подсказано в поле.</p>
+        <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2" data-testid="landing-sites">
           {sites.map((s) => (
-            <li key={s.domain}><label className="flex items-center gap-2 text-sm"><input type="checkbox" name={`site:${s.domain}`} value="1" defaultChecked={s.shown} />
-              <span className="font-mono text-xs">{s.domain}</span>{s.paused && <span className="text-xs text-muted">на паузе</span>}</label></li>
+            <li key={s.domain} className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2 text-sm">
+              <input type="checkbox" name={`site:${s.domain}`} value="1" defaultChecked={s.shown} aria-label={`Показывать ${s.domain}`} />
+              <span className="truncate font-mono text-xs">{s.domain}{s.paused && <span className="ml-2 font-sans text-muted">на паузе</span>}</span>
+              <Input name={`name:${s.domain}`} defaultValue={s.publicName} placeholder={s.name} aria-label={`Название ${s.domain}`} className="h-8" />
+            </li>
           ))}
         </ul>
       </div>
