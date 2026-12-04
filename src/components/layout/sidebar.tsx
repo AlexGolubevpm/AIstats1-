@@ -4,7 +4,7 @@
 // 2 h, red when the last run failed.
 import {
   ArrowLeftRight, BarChart3, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, Globe, LayoutDashboard, Layers, LogOut, Menu, Moon, Settings,
-  FlaskConical, KanbanSquare, LayoutGrid, ShoppingCart, Sun, TrendingUp, TriangleAlert, X,
+  FlaskConical, KanbanSquare, LayoutGrid, ShieldAlert, ShoppingCart, Sun, TrendingUp, TriangleAlert, X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -17,13 +17,13 @@ import { logoutAction } from "@/server/actions/auth";
 
 export interface SidebarProps {
   bundles: { slug: string; title: string; color: string }[];
-  counts: { alerts: number; deals: number; hypotheses: number; tasks: number };
+  counts: { alerts: number; deals: number; hypotheses: number; tasks: number; dmca: number };
   freshness: { source: string; label: string; lastOk: string | null; failed: boolean }[];
   mcpConnected: boolean;
 }
 
 const NAV = [
-  { href: "/", label: "Сводка", icon: LayoutDashboard },
+  { href: "/overview", label: "Сводка", icon: LayoutDashboard },
   { href: "/finance", label: "Финансы", icon: CircleDollarSign },
   { href: "/forecast", label: "Прогноз", icon: TrendingUp },
   { href: "/bundles", label: "Бандлы", icon: Layers, bundles: true },
@@ -35,6 +35,7 @@ const NAV = [
   { href: "/alerts", label: "Алерты", icon: TriangleAlert, count: "alerts" as const },
   { href: "/hypotheses", label: "Гипотезы", icon: FlaskConical, count: "hypotheses" as const },
   { href: "/tasks", label: "Задачи", icon: KanbanSquare, count: "tasks" as const },
+  { href: "/complaints", label: "DMCA", icon: ShieldAlert, count: "dmca" as const },
 ];
 
 export function Sidebar({ bundles, counts, freshness, mcpConnected }: SidebarProps) {
@@ -57,7 +58,7 @@ export function Sidebar({ bundles, counts, freshness, mcpConnected }: SidebarPro
     if (next) document.documentElement.dataset.theme = "dark"; else delete document.documentElement.dataset.theme;
     try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
   };
-  const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
+  const isActive = (href: string) => path === href || path.startsWith(`${href}/`);
   const item = (active: boolean) => cn("flex h-9 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
     active ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-surface-hover hover:text-text", collapsed && "justify-center px-0");
 

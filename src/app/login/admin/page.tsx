@@ -1,5 +1,9 @@
 import { Logo } from "@/components/layout/logo";
 import { LoginForm } from "./form";
+import { HOME } from "@/lib/routes";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { title: "Sign in", robots: { index: false, follow: false } };
 
 export const dynamic = "force-dynamic";
 
@@ -12,7 +16,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <Logo />
           <span className="text-lg font-semibold">TubeStat</span>
         </div>
-        <LoginForm next={next ?? "/"} />
+        <LoginForm next={next ?? HOME} />
       </div>
     </main>
   );

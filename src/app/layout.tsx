@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { ToastProvider } from "@/components/ui/toast";
 import "./globals.css";
 
-export const metadata: Metadata = { title: "TubeStat", description: "Маржа по сети сайтов" };
+// Public pages share this layout: no word about the analytics here; the app sets its own title in (app)/layout.
+export const metadata: Metadata = { title: "XHub Traffic" };
 
 // Applies the saved theme before paint (light by default, per the approved reference).
 const themeScript = `try{var t=localStorage.getItem('theme');if(t==='dark')document.documentElement.dataset.theme='dark'}catch(e){}`;

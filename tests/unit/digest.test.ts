@@ -62,7 +62,7 @@ describe("digest text", () => {
       "Открыть сводку →",
     ]);
     expect(msgs[0]).toContain("<pre>             выруч.  маржа 14.11\nGay          $1 420   $980  +18%"); // tables are monospace blocks
-    expect(msgs[0]).toContain('<a href="https://stat.test/?preset=yesterday">Открыть сводку</a>');
+    expect(msgs[0]).toContain('<a href="https://stat.test/overview?preset=yesterday">Открыть сводку</a>');
     expect(buildDigest(base())[0]).not.toContain("<a "); // no public address — no links
   });
 
@@ -217,7 +217,7 @@ describe("digest text", () => {
     expect(t).not.toContain("👉");
     expect(t).not.toContain("▲ gay-tube.com"); // +$210 over a week is below $31 × 7
     expect(digestPlain(buildDigest(week, { minAmount: 30 }))).toContain("▲ gay-tube.com +$210"); // $30 × 7 = $210: just enough
-    expect(msg).toContain('<a href="https://stat.test/?from=2026-11-09&to=2026-11-15">Открыть сводку</a>');
+    expect(msg).toContain('<a href="https://stat.test/overview?from=2026-11-09&to=2026-11-15">Открыть сводку</a>');
   });
 
   it("a change splits exactly into traffic and monetisation (revenue = loads × revenue per 1000 loads)", () => {

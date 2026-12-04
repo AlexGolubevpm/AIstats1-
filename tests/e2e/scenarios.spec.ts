@@ -4,11 +4,15 @@ import { createServer } from "node:http";
 import { E2E_SLACK_PORT, E2E_TELEGRAM_PORT } from "../../playwright.config";
 import { login } from "./helpers";
 
-test("1. password login → overview with non-empty KPIs; pages are closed without a session", async ({ page, request }) => {
+test("1. password login at /login/admin → overview with non-empty KPIs; without a session the analytics is not there (404), the root is the landing", async ({ page, request }) => {
   expect((await request.get("/api/export/month?month=2026-09")).status()).toBe(401);
-  await page.goto("/finance");
-  await expect(page).toHaveURL(/\/login\?next=%2Ffinance/);
+  for (const p of ["/finance", "/overview", "/login", "/complaints"]) expect((await request.get(p, { maxRedirects: 0 })).status()).toBe(404);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "XHub Traffic" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/TubeStat|Сводка|Войти/);
+  await expect(page).toHaveTitle("XHub Traffic");
   await login(page);
+  await expect(page).toHaveURL(/\/overview$/);
   await expect(page.getByRole("heading", { name: "Сводка" })).toBeVisible();
   await expect(page.getByText("Выручка").first()).toBeVisible();
   await expect(page.locator("text=/\\$\\d/").first()).toBeVisible();
@@ -755,6 +759,53 @@ test("buying: one tree site → tier → format with revenue, cost and CPM; tier
   await page.getByTestId("buying-filters-block").locator("summary").click();
   await expect(page.getByTestId("buying-filters")).toContainText("фильтр не найден");
   await expect(page.getByTestId("buying-check")).toBeVisible();
+});
+
+test("DMCA: the form opens on the site the visitor came from, takes URLs, a file and the e-mail; the team sees it new, takes it, closes it", async ({ page, browser }) => {
+  // a visitor without a session
+  const visitor = await browser.newContext();
+  const v = await visitor.newPage();
+  await v.goto("/dmca?site=japan-tube.demo");
+  await expect(v.getByRole("heading", { name: "DMCA notice" })).toBeVisible();
+  const form = v.getByTestId("dmca-form");
+  await expect(form.locator("select[name=domain]")).toHaveValue("japan-tube.demo");
+  await form.locator("textarea[name=urls]").fill("https://japan-tube.demo/video/1\nhttps://japan-tube.demo/video/2");
+  await form.locator("textarea[name=description]").fill("Our film «E2E» is uploaded without a licence");
+  await v.waitForTimeout(3_100); // the form refuses posts faster than a person
+  await form.getByRole("button", { name: "Send notice" }).click();
+  await expect(form.getByText("Enter a valid e-mail: we reply there")).toBeVisible(); // the e-mail is required
+  await form.locator("input[name=email]").fill("legal@e2e.test");
+  await form.locator("input[name=name]").fill("E2E Legal");
+  await form.getByTestId("dmca-files").setInputFiles({ name: "proof.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 e2e") });
+  await form.getByRole("button", { name: "Send notice" }).click();
+  await expect(form.getByText("Both statements are required for a DMCA notice")).toBeVisible();
+  await form.locator("input[name=goodFaith]").check();
+  await form.locator("input[name=accuracy]").check();
+  await form.locator("input[name=signature]").fill("E2E Legal");
+  await form.getByRole("button", { name: "Send notice" }).click();
+  await expect(v.getByTestId("dmca-done")).toContainText(/DMCA-\d{4}/);
+  await visitor.close();
+  // the team
+  await login(page, "/complaints");
+  await expect(page.getByRole("link", { name: /DMCA/ }).first()).toBeVisible();
+  const row = page.getByTestId("dmca-list").locator("tr", { hasText: "japan-tube.demo" }).first();
+  await expect(row).toContainText("legal@e2e.test");
+  await row.getByRole("link").click();
+  await expect(page.getByTestId("dmca-urls")).toContainText("https://japan-tube.demo/video/2");
+  await expect(page.getByTestId("dmca-file-list")).toContainText("proof.pdf");
+  const download = page.waitForEvent("download");
+  await page.getByTestId("dmca-file-list").getByRole("link", { name: "proof.pdf" }).click();
+  expect((await download).suggestedFilename()).toBe("proof.pdf");
+  const actions = page.getByTestId("dmca-actions");
+  await actions.locator("input[name=assignee]").fill("Даниил");
+  await actions.getByRole("button", { name: "Взять в работу" }).click();
+  await expect(page.getByText("Жалоба в работе")).toBeVisible();
+  await actions.locator("select[name=resolution]").selectOption("REMOVED");
+  await actions.getByRole("button", { name: "Закрыть" }).click();
+  await expect(page.getByText("Жалоба закрыта")).toBeVisible();
+  await page.goto("/complaints?status=CLOSED");
+  await expect(page.getByTestId("dmca-list")).toContainText("Контент удалён");
+  await expect(page.getByTestId("dmca-tabs")).toContainText("Новые 0");
 });
 
 test("site page: KPI cards compare with the bundle and the network, «Динамика» draws the cut by day, «Качество данных» lists the sources", async ({ page }) => {

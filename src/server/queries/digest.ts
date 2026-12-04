@@ -6,6 +6,7 @@ import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { addDays } from "@/lib/period";
 import type { Change, DigestAlert, DigestBreakdown, DigestData, DigestKind, DigestPlan, DigestTask } from "@/lib/digest";
 import { asgPause } from "@/server/ingest/run";
+import { DMCA_SLA_H, dmcaDigest } from "@/server/services/dmca";
 
 const LIVE = Prisma.sql`(SELECT id FROM "Site" WHERE status <> 'ARCHIVED')`;
 const n = (v: unknown) => Number(v ?? 0);
@@ -150,7 +151,7 @@ export async function digestData(db: PrismaClient, day: string, now = new Date()
   const win = Prisma.sql`g.date BETWEEN ${from}::date AND ${day}::date AND g.site_id IN ${LIVE}`;
   const cur = Prisma.sql`FILTER (WHERE g.date >= ${curFrom}::date)`, prev = Prisma.sql`FILTER (WHERE g.date <= ${prevTo}::date)`;
   const fwin = Prisma.sql`f.date BETWEEN ${from}::date AND ${day}::date AND f.site_id IN ${LIVE}`;
-  const [[net], bundles, sites, costs, overlap, alerts, pause, [cov], lastDerive, ready, plan, breakdown, tasks, formats] = await Promise.all([
+  const [[net], bundles, sites, costs, overlap, alerts, pause, [cov], lastDerive, ready, plan, breakdown, tasks, formats, dmca] = await Promise.all([
     db.$queryRaw<Record<string, number | null>[]>`
       SELECT COUNT(DISTINCT g.date) FILTER (WHERE g.date <= ${prevTo}::date AND (g.revenue <> 0 OR g.page_loads > 0))::int base_days,
         SUM(g.revenue) ${cur}::float8 revenue, SUM(g.revenue_mediated) ${cur}::float8 mediated, SUM(g.revenue_direct) ${cur}::float8 direct,
@@ -187,6 +188,7 @@ export async function digestData(db: PrismaClient, day: string, now = new Date()
     db.$queryRaw<{ format: string; revenue: number | null; p_revenue: number | null }[]>`
       SELECT f.format, SUM(f.revenue) FILTER (WHERE f.date >= ${curFrom}::date)::float8 revenue, SUM(f.revenue) FILTER (WHERE f.date <= ${prevTo}::date)::float8 p_revenue
       FROM v_format_daily f WHERE ${fwin} GROUP BY f.format`,
+    dmcaDigest(db, curFrom, day, now),
   ]);
   const base = n(net?.base_days);
   const avg = (v: number | null | undefined) => (base ? n(v) : 0); // the day before as it is
@@ -195,7 +197,7 @@ export async function digestData(db: PrismaClient, day: string, now = new Date()
   if (n(cov?.missing) > 0) health.push(`Расход не загружен у ${cov!.missing} из ${cov!.sites} сайтов — маржа завышена`);
   if (lastDerive?.status === "failed") health.push("Ночной пересчёт (derive) упал — дилы и алерты не обновлены");
   return {
-    day, kind, from: curFrom, plan, breakdown, tasks, baseDays: base,
+    day, kind, from: curFrom, plan, breakdown, tasks, dmca: dmca ? { ...dmca, slaH: DMCA_SLA_H } : null, baseDays: base,
     total: { revenue: n(net?.revenue), mediated: n(net?.mediated), direct: n(net?.direct), cost: n(net?.cost), margin: n(net?.margin) },
     prev: { revenue: avg(net?.p_revenue), cost: avg(net?.p_cost), margin: avg(net?.p_margin) },
     bundles: bundles.map((b) => ({ name: b.name, revenue: n(b.revenue), margin: n(b.margin), prevRevenue: avg(b.p_revenue) })),
