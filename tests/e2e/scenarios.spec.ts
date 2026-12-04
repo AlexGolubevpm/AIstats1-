@@ -843,6 +843,7 @@ test("landing: bundles with their sites, formats, volumes and CPM come from the 
   const sites = v.getByTestId("lp-bundle-sites");
   await expect(sites.locator("tbody tr")).toHaveCount(2);
   await expect(sites).toContainText("trans-tube.demo");
+  await expect(sites.locator("tr[data-site='trans-tube.demo']")).toContainText("Trans Tube"); // a site is called by its name
   await expect(sites).not.toContainText("japan-tube.demo");
   const lines = v.getByTestId("lp-bundle-formats");
   await expect(lines.locator("[data-format=popunder]")).toContainText(/Open|Buyout|Booked/);
@@ -854,7 +855,9 @@ test("landing: bundles with their sites, formats, volumes and CPM come from the 
   const formats = v.getByTestId("lp-formats");
   await expect(formats.locator("[data-format=popunder]")).toContainText("Popunder");
   await expect(formats.locator("[data-format=native]")).toHaveAttribute("data-status", /open|rotation|booked/);
-  await expect(v.getByTestId("lp-geo")).toContainText(/\d+%/);
+  // the audience: the top countries grouped by tier with their monthly volume, and the tiers themselves
+  await expect(v.getByTestId("lp-geo").locator("tbody tr").first()).toContainText(/Tier 1\s*\d+(\.\d+)?[KMB]/);
+  await expect(v.getByTestId("lp-tiers")).toContainText(/Tier 1\s*\d+%/);
   await expect(v.getByTestId("lp-countries")).toContainText(/\d+\s*countries/);
   expect(await v.evaluate(() => getComputedStyle(document.querySelector(".lp")!).fontFamily)).toContain("Geist");
   // every road leads to the ad desk: the first screen, the contact block, the footer and the dock that follows the page
@@ -907,6 +910,8 @@ test("landing: bundles with their sites, formats, volumes and CPM come from the 
   await expect(page.getByTestId("landing-contacts").locator("input[name=telegram]")).toHaveValue("@daniil_xhubtraffic");
   await page.getByLabel("Показывать Топ-сайты").uncheck();
   await page.getByTestId("landing-cpm").locator("input").uncheck(); // rates off: the page says «on request»
+  await page.getByTestId("landing-rates").locator("input[name='rate:native']").fill("1,25"); // …except the owner's own price
+  await page.getByLabel("Название japan-tube.demo").fill("Japan Tube HD");
   await page.getByLabel("Публичное название JAV").fill("Japanese");
   await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@e2e.test");
   await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("https://t.me/xhub_e2e");
@@ -916,13 +921,16 @@ test("landing: bundles with their sites, formats, volumes and CPM come from the 
   await expect(niches.locator("[data-niche=top]")).toHaveCount(0);
   await expect(niches.locator("[data-niche=jav]")).toContainText("Japanese");
   await expect(v.getByTestId("lp-bundle-formats").locator("[data-format=popunder] [data-cpm]")).toHaveText("on request");
-  await expect(v.getByTestId("lp-board")).not.toContainText("CPM");
+  await expect(v.getByTestId("lp-bundle-formats").locator("[data-format=native] [data-cpm]")).toHaveText("from $1.25");
+  await expect(v.getByTestId("lp-bundle-sites").locator("tr[data-site='japan-tube.demo']")).toContainText("Japan Tube HD");
   await expect(v.getByTestId("lp-direct")).toContainText("ads@e2e.test");
   await expect(v.getByTestId("lp-direct").getByRole("link", { name: /@xhub_e2e/ })).toHaveAttribute("href", "https://t.me/xhub_e2e");
   await visitor.close();
   // back to the default for the other scenarios
   await page.getByLabel("Показывать Топ-сайты").check();
   await page.getByTestId("landing-cpm").locator("input").check();
+  await page.getByTestId("landing-rates").locator("input[name='rate:native']").fill("");
+  await page.getByLabel("Название japan-tube.demo").fill("");
   await page.getByLabel("Публичное название JAV").fill("");
   await page.getByTestId("landing-contacts").locator("input[name=email]").fill("ads@xhubtraffic.com");
   await page.getByTestId("landing-contacts").locator("input[name=telegram]").fill("@daniil_xhubtraffic");

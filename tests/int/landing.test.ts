@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "@/server/config";
 import { cachedLandingData, dropLandingCache, landingData } from "@/server/queries/landing";
-import { listLeads, readLandingSettings, saveLandingSettings, submitLead, unknownPlaces, updateLead } from "@/server/services/landing";
+import { dropSiteIcons, listLeads, readLandingSettings, saveLandingSettings, siteIcon, submitLead, unknownPlaces, updateLead } from "@/server/services/landing";
 import { saveSlackSettings, saveSlackToken } from "@/server/services/slack";
 import { saveTelegramSettings, saveTelegramToken } from "@/server/services/telegram";
 import { seedReference } from "@/server/seed/reference";
@@ -26,7 +26,7 @@ async function network() {
   await db.factRevenueDevice.createMany({ data: [{ date: D("2026-12-03"), siteId: "a", device: "MOBILE", pageLoads: 750 }, { date: D("2026-12-03"), siteId: "a", device: "DESKTOP", pageLoads: 250 }] });
   // inventory: on alpha the popunder runs in rotation (a zone) and Footer A is sold; on beta the popunder is sold, natives do not exist; everything else is free
   const pop = await db.zone.create({ data: { adsgZoneId: 1, siteId: "a", name: "alpha.test POP", format: "POPUNDER", placementSlug: "pop" } });
-  await db.factRevenueZone.create({ data: { date: D("2026-12-03"), siteId: "a", zoneId: pop.id, format: "POPUNDER", impsOwn: 400_444, revenueReported: "5" } });
+  await db.factRevenueZone.create({ data: { date: D("2026-12-03"), siteId: "a", zoneId: pop.id, format: "POPUNDER", impsOwn: 400_444, revenueReported: "300" } });
   const adv = await db.advertiser.create({ data: { name: "Buyer" } });
   const deal = (title: string, siteId: string, slug: string) => db.deal.create({ data: { advertiserId: adv.id, title, format: "BANNER", price: "100", paymentBasis: "FLAT_PERIOD", billingPeriod: "MONTH", billedVia: "DIRECT", status: "ACTIVE", startsAt: D("2026-11-01"),
     sites: { create: [{ siteId }] }, places: { create: [{ siteId, placementSlug: slug }] } } });
@@ -53,7 +53,10 @@ describe("landing data (ADR 0025)", () => {
     expect(d.sites[0].open).toContain("banner");
     expect(d.sites[0].open).not.toContain("popunder");
     expect(d.sites[1].formats).not.toContain("native");
-    expect(d.geo.map((g) => g.code)).toEqual(["US", "IN", "DE"]);
+    // countries: by tier first, then by volume — and volumes, never shares
+    expect(d.geo).toEqual([{ code: "US", name: "United States", tier: 1, pageViews: 650_000 }, { code: "DE", name: "Germany", tier: 1, pageViews: 150_000 }, { code: "IN", name: "India", tier: 4, pageViews: 200_000 }]);
+    expect(d.tiers.map((x) => [x.tier, Math.round(x.share * 100), x.pageViews, x.countries.map((c) => c.code)])).toEqual([[1, 80, 800_000, ["US", "DE"]], [4, 20, 200_000, ["IN"]]]);
+    expect(d.sites.map((x) => x.name)).toEqual(["Alpha", "Beta", "Gamma"]);
     expect(d.devices.map((x) => [x.key, x.share])).toEqual([["mobile", 0.75], ["desktop", 0.25]]);
     expect(d.contact).toEqual({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" }); // nothing saved yet: the ad desk's own
     expect(JSON.stringify(d)).not.toMatch(/revenue|price|Buyer|deal/i);
@@ -61,7 +64,7 @@ describe("landing data (ADR 0025)", () => {
 
   it("the owner hides a bundle and a site, renames a niche, sets contacts — audited; the hidden never reach the page", async () => {
     await saveLandingSettings(db, { hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "@xhub_ads" });
-    expect(await readLandingSettings(db)).toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "xhub_ads", showCpm: true });
+    expect(await readLandingSettings(db)).toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: ["gamma.test"], email: "ads@x.co", telegram: "xhub_ads", showCpm: true, siteTitles: {}, rates: {} });
     expect(await db.auditLog.count({ where: { entityId: "landing" } })).toBe(1);
     const d = await landingData(db, TODAY);
     expect(d.niches.map((n) => n.title)).toEqual(["Japanese"]); // «gay» has no shown site left
@@ -77,22 +80,60 @@ describe("landing data (ADR 0025)", () => {
   });
 
   it("a bundle holds its own sites, formats, volumes and CPM; the CPM is read off rotation only, never off a deal, and can be switched off", async () => {
-    // alpha's popunder ran in rotation: 400,444 impressions for $5 → $0.012 CPM; beta's popunder is sold for $100 a month — that money must not show
+    // alpha's popunder ran in rotation: 400,444 impressions for $300 → $0.75 CPM; beta's popunder is sold for $100 a month — that money must not show
     const d = await landingData(db, TODAY);
     const jav = d.niches.find((n) => n.slug === "jav")!;
     expect(jav).toMatchObject({ sites: 2, domains: ["alpha.test", "beta.test"], topGeo: ["US", "IN", "DE"] });
-    expect(jav.formats.find((f) => f.key === "popunder")).toMatchObject({ sites: 2, openSites: 0, rotationSites: 1, bookedSites: 1, status: "rotation", impressions: 400_000, cpm: 0.012 });
+    expect(jav.formats.find((f) => f.key === "popunder")).toMatchObject({ sites: 2, openSites: 0, rotationSites: 1, bookedSites: 1, status: "rotation", impressions: 400_000, cpm: 0.75, rate: false });
     expect(jav.formats.find((f) => f.key === "native")).toMatchObject({ sites: 1, openSites: 1, cpm: null }); // free places earned nothing: no rate
     const gay = d.niches.find((n) => n.slug === "gay")!;
     expect(gay.formats.find((f) => f.key === "popunder")).toMatchObject({ sites: 1, openSites: 1, status: "open", impressions: 0, cpm: null });
-    expect(d.formats.find((f) => f.key === "popunder")!.cpm).toBe(0.012); // the network line: the same rotation, the deal still out
-    // had beta's deal counted, the bundle's rate would be (5 + 100) / 400,444 × 1000 ≈ 0.26
-    expect(jav.formats.find((f) => f.key === "popunder")!.cpm).toBeLessThan(0.05);
+    expect(d.formats.find((f) => f.key === "popunder")!.cpm).toBe(0.75); // the network line: the same rotation, the deal still out
+    // had beta's deal counted, the bundle's rate would be (300 + 100) / 400,444 × 1000 ≈ 1.00
     await saveLandingSettings(db, { showCpm: false });
     const off = await landingData(db, TODAY);
     expect(off.formats.every((f) => f.cpm === null)).toBe(true);
     expect(off.niches.every((n) => n.formats.every((f) => f.cpm === null))).toBe(true);
     expect(off.formats.find((f) => f.key === "popunder")!.impressions).toBe(400_000); // volumes stay
+  });
+
+  it("the owner's names and rates: a site and a bundle called as typed, a rate shown as a price instead of the measured average", async () => {
+    await saveLandingSettings(db, { siteTitles: { "alpha.test": "Alpha Tube" }, rates: { popunder: "1.25", native: "0.4" }, showCpm: false });
+    const d = await landingData(db, TODAY);
+    expect(d.sites.find((x) => x.domain === "alpha.test")!.name).toBe("Alpha Tube");
+    expect(d.formats.find((f) => f.key === "popunder")).toMatchObject({ cpm: 1.25, rate: true }); // a price stands even with the measured CPM switched off
+    expect(d.formats.find((f) => f.key === "native")).toMatchObject({ cpm: 0.4, rate: true });
+    expect(d.formats.find((f) => f.key === "banner")).toMatchObject({ cpm: null, rate: false });
+    expect(d.niches.find((n) => n.slug === "jav")!.formats.find((f) => f.key === "popunder")).toMatchObject({ cpm: 1.25, rate: true });
+  });
+
+  it("site icons: the server fetches a site's favicon once a day; no icon, a page that is not an image, a redirect off the site — a letter stays", async () => {
+    dropSiteIcons();
+    const ico = new Uint8Array([0, 0, 1, 0, 1, 0, 16, 16]);
+    const calls: string[] = [];
+    const web = (async (u: URL | string) => {
+      const url = String(u); calls.push(url);
+      const res = (body: BodyInit, type: string, at = url) => { const r = new Response(body, { headers: { "content-type": type } }); Object.defineProperty(r, "url", { value: at }); return r; };
+      if (url === "https://alpha.test/favicon.ico") return res(ico, "image/x-icon");
+      if (url === "https://beta.test/favicon.ico") return new Response("nope", { status: 404 });
+      if (url === "https://beta.test/") return res('<html><head><link rel="shortcut icon" href="/static/fav.png"></head></html>', "text/html");
+      if (url === "https://beta.test/static/fav.png") return res(new Uint8Array([137, 80, 78, 71]), "image/png");
+      if (url === "https://gamma.test/favicon.ico") return res("<html>parked</html>", "text/html");
+      if (url === "https://gamma.test/") return res("<html></html>", "text/html");
+      if (url === "https://paused.test/favicon.ico") return res(ico, "image/x-icon", "https://elsewhere.example/favicon.ico");
+      return new Response("", { status: 404 });
+    }) as typeof fetch;
+    expect(await siteIcon("alpha.test", web, 1_000)).toMatchObject({ type: "image/x-icon" });
+    expect(await siteIcon("alpha.test", web, 2_000)).toMatchObject({ type: "image/x-icon" }); // from the cache
+    expect(calls.filter((u) => u.startsWith("https://alpha.test")).length).toBe(1);
+    expect(await siteIcon("beta.test", web, 1_000)).toMatchObject({ type: "image/png" }); // the icon its home page names
+    expect(await siteIcon("gamma.test", web, 1_000)).toBeNull();
+    expect(await siteIcon("gamma.test", web, 1_000 + 30 * 60_000)).toBeNull(); // a miss is remembered for an hour
+    expect(calls.filter((u) => u.startsWith("https://gamma.test")).length).toBe(2);
+    expect(await siteIcon("paused.test", web, 1_000)).toBeNull(); // answered from another host: not this site's icon
+    const { GET } = await import("@/app/api/site-icon/[domain]/route");
+    expect((await GET(new Request("https://x/api/site-icon/unknown.example"), { params: Promise.resolve({ domain: "unknown.example" }) })).status).toBe(404); // only the landing's own sites
+    dropSiteIcons();
   });
 
   it("a place whose name fits no format is «custom»: shown on request, never counted as open, listed for the owner", async () => {

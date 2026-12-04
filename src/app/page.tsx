@@ -44,7 +44,7 @@ export default async function Landing() {
     { v: <CountUp value={t.sites} kind="int" ms={900} />, l: "owned & operated sites" },
     reach?.kind === "tier1" ? { v: <CountUp value={reach.value} kind="percent" />, l: "traffic from Tier-1" } : reach && { v: <CountUp value={reach.value} kind="int" />, l: "countries reached" },
   ].filter(Boolean) as { v: React.ReactNode; l: string }[];
-  const marquee = d.sites.map((s) => s.domain);
+  const marquee = d.sites.map((s) => s.name);
   const openNow = t.openFormats;
   const ways = contactLinks(d.contact);
   const board = d.formats.filter((f) => f.key !== "other").slice(0, 6); // the first screen: what the inventory says today
@@ -95,7 +95,7 @@ export default async function Landing() {
                         {f.status === "open" && <span className="lp-badge is-open">Open · {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
                         {f.status === "rotation" && <span className="lp-badge is-rotation">Buyout · {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
                         {f.status === "booked" && <span className="lp-badge">Booked</span>}
-                        <em>{f.cpm != null ? <>{cpmText(f.cpm)}<small>CPM</small></> : f.impressions > 0 ? <>{compact(f.impressions)}<small>IMPS</small></> : null}</em>
+                        <em>{f.cpm != null ? <>{cpmText(f.cpm)}<small>{f.rate ? "CPM FROM" : "CPM"}</small></> : f.impressions > 0 ? <>{compact(f.impressions)}<small>IMPS</small></> : null}</em>
                       </li>
                     ))}
                   </ul>
@@ -148,7 +148,7 @@ export default async function Landing() {
             </div>
             <p className="lp-lead" data-reveal style={i(2)}>A bundle is a group of sites with one audience. <b>Open</b> is a free placement today; <b>buyout</b> runs in rotation and can be taken over by a direct deal.</p>
           </div>
-          <Explorer niches={d.niches} sites={d.sites} all={d.formats} meta={meta} totals={{ sites: t.sites, pageViews: t.pageViews }} geo={d.geo.slice(0, 4).map((g) => g.code)} />
+          <Explorer niches={d.niches} sites={d.sites} all={d.formats} meta={meta} totals={{ sites: t.sites, pageViews: t.pageViews }} geo={[...d.geo].sort((x, y) => y.pageViews - x.pageViews).slice(0, 4).map((g) => g.code)} />
         </section>
 
         <section className="lp-sec lp-wrap" id="formats">
@@ -173,7 +173,7 @@ export default async function Landing() {
                   {f.key !== "other" && (
                     <dl>
                       <div><dt>Impressions / mo</dt><dd>{f.impressions > 0 ? compact(f.impressions) : "—"}</dd></div>
-                      <div><dt>Avg. CPM</dt><dd>{f.cpm != null ? cpmText(f.cpm) : "on request"}</dd></div>
+                      <div><dt>{f.rate ? "CPM from" : "Avg. CPM"}</dt><dd>{f.cpm != null ? cpmText(f.cpm) : "on request"}</dd></div>
                     </dl>
                   )}
                   <div className="lp-format-ask"><Ask pick={{ format: f.key }} /></div>
@@ -190,22 +190,34 @@ export default async function Landing() {
             <h2 className="lp-h2" data-reveal style={i(1)}>Where the traffic comes from. <span className="lp-soft">Last 30 days, all sites.</span></h2>
             <div className="lp-aud">
               <div className="lp-card" data-reveal>
-                <h3>Top countries · share of page views</h3>
-                <div className="lp-geos" data-testid="lp-geo">
-                  {d.geo.map((g) => (
-                    <div key={g.code} className="lp-georow">
-                      <code>{g.code}</code>
-                      <div>{g.name}<div className="lp-bar" style={{ "--w": `${Math.max(2, (g.share / d.geo[0].share) * 100)}%` } as CSSProperties}><i /></div></div>
-                      <em>{(g.share * 100).toFixed(g.share < 0.1 ? 1 : 0)}%</em>
-                    </div>
-                  ))}
+                <h3>Top {d.geo.length} countries · grouped by tier · page views a month</h3>
+                <div className="lp-tablewrap">
+                  <table className="lp-table" data-testid="lp-geo">
+                    <thead><tr><th>Country</th><th>Tier</th><th className="r">Page views / mo</th></tr></thead>
+                    <tbody>
+                      {d.geo.map((g, k) => (
+                        <tr key={g.code} style={i(k)}>
+                          <td><span className="lp-cc">{g.code}</span>{g.name}</td>
+                          <td><span className="lp-tier" style={{ "--c": TIER_COLOR[g.tier - 1] ?? "#c4c4cc" } as CSSProperties}>Tier {g.tier}</span></td>
+                          <td className="r">{compact(g.pageViews)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
               <div className="lp-side">
-                <div className="lp-card" data-reveal style={i(1)}>
-                  <h3>By tier</h3>
-                  <div className="lp-tiers">{d.tiers.map((x, k) => <i key={x.tier} style={{ "--w": x.share, "--c": TIER_COLOR[x.tier - 1] ?? "#e4e4e7", "--i": k } as CSSProperties} />)}</div>
-                  <div className="lp-legend">{d.tiers.map((x) => <span key={x.tier} style={{ "--c": TIER_COLOR[x.tier - 1] ?? "#e4e4e7" } as CSSProperties}><i />Tier {x.tier} <b>{Math.round(x.share * 100)}%</b></span>)}</div>
+                <div className="lp-card" data-reveal style={i(1)} data-testid="lp-tiers">
+                  <h3>Traffic by tier</h3>
+                  <div className="lp-tiers">{d.tiers.map((x, k) => <i key={x.tier} style={{ "--w": x.share, "--c": TIER_COLOR[x.tier - 1] ?? "#c4c4cc", "--i": k } as CSSProperties} />)}</div>
+                  <div className="lp-tierrows">
+                    {d.tiers.map((x) => (
+                      <div key={x.tier} className="lp-tierrow" style={{ "--c": TIER_COLOR[x.tier - 1] ?? "#c4c4cc" } as CSSProperties}>
+                        <b><i />Tier {x.tier}</b><em>{Math.round(x.share * 100)}%</em><span>{compact(x.pageViews)} / mo</span>
+                        {x.countries.length > 0 && <small>{x.countries.map((c) => c.name).join(", ")}</small>}
+                      </div>
+                    ))}
+                  </div>
                 </div>
                 {t.countries > 1 && (
                   <div className="lp-card" data-reveal style={i(2)} data-testid="lp-countries">

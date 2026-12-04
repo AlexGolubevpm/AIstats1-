@@ -3,7 +3,8 @@
 // on the right shows what the chosen one holds — its formats with availability, monthly impressions and the
 // average CPM, and its sites with their reach. Data comes from the server (queries/landing.ts); this only
 // switches and animates (Motion: the marker slides along the rail, the pane cross-fades).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { withBase } from "@/lib/base-path";
 import { AnimatePresence, LazyMotion, MotionConfig, domMax, m } from "motion/react";
 import { compact, cpmText, type FormatKey } from "@/server/domain/landing";
 import type { FormatLine, LandingNiche, LandingSite } from "@/server/queries/landing";
@@ -11,6 +12,19 @@ import { Ask } from "./ask";
 
 const FIRST = 8;
 export const ALL = "all";
+
+/** The site's own icon over its initial: the letter shows until the icon loads, and stays if the site has none. */
+function SiteIcon({ domain, name }: { domain: string; name: string }) {
+  const [state, setState] = useState<"wait" | "ok" | "none">("wait");
+  const img = useRef<HTMLImageElement>(null);
+  useEffect(() => { const el = img.current; if (el?.complete) setState(el.naturalWidth > 0 ? "ok" : "none"); }, []);
+  return (
+    <span className="lp-sico" aria-hidden>{name.slice(0, 1).toUpperCase()}
+      {/* eslint-disable-next-line @next/next/no-img-element -- a 32px favicon served by our own route */}
+      {state !== "none" && <img ref={img} src={withBase(`/api/site-icon/${encodeURIComponent(domain)}`)} alt="" loading="lazy" className={state === "ok" ? "is-in" : undefined} onLoad={() => setState("ok")} onError={() => setState("none")} />}
+    </span>
+  );
+}
 
 function Status({ f }: { f: FormatLine }) {
   if (f.key === "other") return <span className="lp-badge">On request</span>;
@@ -34,7 +48,7 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
   const rail: { slug: string; title: string; color?: string; sites: number; views: number }[] = [
     { slug: ALL, title: "All network", sites: totals.sites, views: totals.pageViews }, ...niches.map((n) => ({ slug: n.slug, title: n.title, color: n.color, sites: n.sites, views: n.pageViews })),
   ];
-  const anyCpm = lines.some((l) => l.cpm != null);
+  const anyRate = lines.some((l) => l.rate), anyAvg = lines.some((l) => l.cpm != null && !l.rate), anyCpm = anyRate || anyAvg;
   const top = Math.max(1, ...lines.map((l) => l.impressions)); // the widest bar: the format that shows most
   return (
     <MotionConfig reducedMotion="user"><LazyMotion features={domMax}>
@@ -66,7 +80,7 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
             <div className="lp-sub-h"><span>Formats</span></div>
             <div className="lp-tablewrap">
               <table className="lp-table" data-testid="lp-bundle-formats">
-                <thead><tr><th>Format</th><th className="hide-sm">Availability</th><th className="r hide-sm">Sites</th><th className="r">Impr.<span className="hide-sm"> / mo</span></th><th className="r"><span className="hide-sm">Avg. </span>CPM</th><th className="act hide-sm" aria-label="Request" /></tr></thead>
+                <thead><tr><th>Format</th><th className="hide-sm">Availability</th><th className="r hide-sm">Sites</th><th className="r">Impr.<span className="hide-sm"> / mo</span></th><th className="r">CPM</th><th className="act hide-sm" aria-label="Request" /></tr></thead>
                 <tbody>
                   {lines.map((f, k) => (
                     <tr key={f.key} data-format={f.key} data-status={f.status} style={{ "--i": k } as React.CSSProperties}>
@@ -74,14 +88,17 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
                       <td className="hide-sm"><Status f={f} /></td>
                       <td className="r hide-sm">{f.sites}</td>
                       <td className="r">{f.impressions > 0 ? <>{compact(f.impressions)}<span className="lp-share" style={{ "--w": `${Math.max(4, Math.round((f.impressions / top) * 100))}%` } as React.CSSProperties}><i /></span></> : <span className="na">—</span>}</td>
-                      <td className="r" data-cpm>{f.cpm != null ? <span className="lp-cpm">{cpmText(f.cpm)}</span> : <span className="na">on request</span>}</td>
+                      <td className="r" data-cpm>{f.cpm != null ? <span className="lp-cpm">{f.rate && <small>from </small>}{cpmText(f.cpm)}</span> : <span className="na">on request</span>}</td>
                       <td className="act hide-sm"><Ask pick={{ format: f.key, niche: niche?.slug }}>Request</Ask></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {anyCpm && <p className="lp-foot-note">Avg. CPM is what the placements of a format earned per 1,000 impressions in rotation over the last 30 days. Direct rates depend on geo and volume — ask for a quote.</p>}
+            {anyCpm && <p className="lp-foot-note">
+              {anyRate && "«From» is our starting CPM for a direct deal. "}
+              {anyAvg && (anyRate ? "A CPM without «from» is what the placements earned per 1,000 impressions in rotation over the last 30 days. " : "CPM is what the placements earned per 1,000 impressions in rotation over the last 30 days. ")}
+              The final rate depends on geo and volume — ask for a quote.</p>}
 
             <div className="lp-sub-h">
               <span>Sites · {list.length}</span>
@@ -94,7 +111,7 @@ export function Explorer({ niches, sites, all, meta, totals, geo }: {
                   <tbody>
                     {shown.map((s, k) => (
                       <tr key={s.domain} data-site={s.domain} style={{ "--i": Math.min(k, 10) } as React.CSSProperties}>
-                        <td className="site">{s.domain}</td>
+                        <td><span className="lp-sitecell"><SiteIcon domain={s.domain} name={s.name} /><span><b>{s.name}</b><small className="site">{s.domain}</small></span></span></td>
                         <td className="r">{s.pageViews > 0 ? compact(s.pageViews) : <span className="na">—</span>}</td>
                         <td className="hide-sm lp-mono" style={{ fontSize: 12.5, color: "var(--fg-2)" }}>{s.topGeo.join(" · ") || "—"}</td>
                         <td>{s.open.length > 0

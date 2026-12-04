@@ -16,6 +16,43 @@ export async function readLandingSettings(db: PrismaClient): Promise<LandingSett
   try { return normalizeLanding(JSON.parse(row.value)); } catch { return DEFAULT_LANDING; }
 }
 
+// ---- site icons: the favicon of each of our own sites, fetched by the server once a day and served from our domain ----
+export interface SiteIcon { body: Uint8Array; type: string }
+const ICON_MAX = 300_000, ICON_OK_MS = 24 * 3_600_000, ICON_MISS_MS = 3_600_000;
+const iconStore = globalThis as unknown as { __siteIcons?: Map<string, { at: number; icon: SiteIcon | null }> };
+const sameSite = (url: string, domain: string) => { try { const h = new URL(url).hostname.toLowerCase(); return h === domain || h === `www.${domain}` || h.endsWith(`.${domain}`); } catch { return false; } };
+
+async function grab(url: string, domain: string, fetchImpl: typeof fetch): Promise<SiteIcon | null> {
+  const r = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(5_000), headers: { accept: "image/*,*/*;q=0.5", "user-agent": "Mozilla/5.0 (compatible; site-icon)" } });
+  if (!r.ok || !sameSite(r.url || url, domain)) return null; // a redirect off the site is not its icon
+  const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  const body = new Uint8Array(await r.arrayBuffer());
+  if (!body.length || body.length > ICON_MAX) return null;
+  const ico = body[0] === 0 && body[1] === 0 && body[2] === 1 && body[3] === 0;
+  if (type.startsWith("image/") && type !== "image/svg+xml") return { body, type };
+  return ico ? { body, type: "image/x-icon" } : null; // SVG is left out: it can carry script
+}
+/** The icon of one of our sites: /favicon.ico, else the one its home page names. Cached for a day (an hour when there is none). */
+export async function siteIcon(domain: string, fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<SiteIcon | null> {
+  const cache = (iconStore.__siteIcons ??= new Map());
+  const hit = cache.get(domain);
+  if (hit && now - hit.at < (hit.icon ? ICON_OK_MS : ICON_MISS_MS)) return hit.icon;
+  let icon: SiteIcon | null = null;
+  try {
+    icon = await grab(`https://${domain}/favicon.ico`, domain, fetchImpl);
+    if (!icon) {
+      const page = await fetchImpl(`https://${domain}/`, { redirect: "follow", signal: AbortSignal.timeout(5_000), headers: { accept: "text/html" } });
+      const html = page.ok && sameSite(page.url || `https://${domain}/`, domain) ? (await page.text()).slice(0, 200_000) : "";
+      const tag = html.match(/<link\b[^>]*\brel=["'][^"']*\bicon\b[^"']*["'][^>]*>/i)?.[0];
+      const href = tag?.match(/\bhref=["']([^"']+)["']/i)?.[1];
+      if (href) { const url = new URL(href, `https://${domain}/`).toString(); if (url.startsWith("https://") && sameSite(url, domain)) icon = await grab(url, domain, fetchImpl); }
+    }
+  } catch { icon = null; }
+  cache.set(domain, { at: now, icon });
+  return icon;
+}
+export function dropSiteIcons() { iconStore.__siteIcons = new Map(); }
+
 /** Places of the inventory whose name fits no public format: the landing shows them as «Custom placements». */
 export async function unknownPlaces(db: PrismaClient): Promise<string[]> {
   const rows = await db.placement.findMany({ orderBy: { sortOrder: "asc" }, select: { title: true } });
