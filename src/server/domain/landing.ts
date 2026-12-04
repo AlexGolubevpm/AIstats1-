@@ -50,6 +50,16 @@ export function roundPublic(n: number): number {
   return Math.round(n / p) * p;
 }
 
+/**
+ * The fourth number of the first screen. A Tier-1 share is a selling point only when it is large; a network
+ * whose traffic is mostly elsewhere shows how many countries it reaches instead (the tier split stays in «Audience»).
+ */
+export const TIER1_HEADLINE = 0.4;
+export function reachStat(tier1Share: number, countries: number): { kind: "tier1" | "countries"; value: number } | null {
+  if (tier1Share >= TIER1_HEADLINE) return { kind: "tier1", value: tier1Share };
+  return countries > 1 ? { kind: "countries", value: countries } : null;
+}
+
 /** "12.4M", "850K", "1.05B" — the way a media kit writes volumes. */
 export function compact(n: number): string {
   const v = roundPublic(n);

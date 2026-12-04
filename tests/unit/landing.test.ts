@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PLACEMENTS } from "@/server/domain/inventory";
-import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, roundPublic } from "@/server/domain/landing";
+import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, reachStat, roundPublic } from "@/server/domain/landing";
 import { leadAlert } from "@/server/services/landing";
 
 describe("the landing reads the inventory as an advertiser would", () => {
@@ -25,6 +25,13 @@ describe("the landing reads the inventory as an advertiser would", () => {
     expect(roundPublic(999)).toBe(999);
     expect(roundPublic(0)).toBe(0);
     expect([compact(115_432_198), compact(8_584_321), compact(1_049_000_000), compact(12_340), compact(640)]).toEqual(["115M", "8.58M", "1.05B", "12.3K", "640"]);
+  });
+  it("the first screen boasts of Tier-1 only when it is large; otherwise of how many countries the network reaches", () => {
+    expect(reachStat(0.68, 150)).toEqual({ kind: "tier1", value: 0.68 });
+    expect(reachStat(0.4, 150)).toEqual({ kind: "tier1", value: 0.4 });
+    expect(reachStat(0.11, 187)).toEqual({ kind: "countries", value: 187 });
+    expect(reachStat(0, 1)).toBeNull();
+    expect(reachStat(0, 0)).toBeNull();
   });
   it("settings: lists deduplicated, empty names dropped, Telegram as a bare username or nothing", () => {
     expect(normalizeLanding({ hiddenBundles: ["top", "top", 5], bundleTitles: { jav: " Japanese ", gay: "" }, hiddenSites: "x", email: " a@b.co ", telegram: "https://t.me/xhub_ads" }))

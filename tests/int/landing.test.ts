@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { config } from "@/server/config";
 import { cachedLandingData, dropLandingCache, landingData } from "@/server/queries/landing";
-import { listLeads, readLandingSettings, saveLandingSettings, submitLead, updateLead } from "@/server/services/landing";
+import { listLeads, readLandingSettings, saveLandingSettings, submitLead, unknownPlaces, updateLead } from "@/server/services/landing";
 import { saveSlackSettings, saveSlackToken } from "@/server/services/slack";
 import { saveTelegramSettings, saveTelegramToken } from "@/server/services/telegram";
 import { seedReference } from "@/server/seed/reference";
@@ -74,6 +74,16 @@ describe("landing data (ADR 0025)", () => {
     expect((await landingData(db, TODAY)).contact).toEqual({ email: null, telegram: null });
     await expect(saveLandingSettings(db, { email: "nope" })).rejects.toMatchObject({ field: "email" });
     await expect(saveLandingSettings(db, { telegram: "bad name!" })).rejects.toMatchObject({ field: "telegram" });
+  });
+
+  it("a place whose name fits no format is «custom»: shown on request, never counted as open, listed for the owner", async () => {
+    expect(await unknownPlaces(db)).toEqual([]);
+    const before = (await landingData(db, TODAY)).totals.openFormats;
+    await db.placement.create({ data: { slug: "takeover", title: "Branded takeover", sortOrder: 999 } }); // free on every site
+    const d = await landingData(db, TODAY);
+    expect(d.formats.find((f) => f.key === "other")).toMatchObject({ title: "Custom placements", sites: 3, status: "open" });
+    expect(d.totals.openFormats).toBe(before);
+    expect(await unknownPlaces(db)).toEqual(["Branded takeover"]);
   });
 
   it("one snapshot serves the page for ten minutes; a settings save or a new day rebuilds it", async () => {

@@ -3,7 +3,7 @@
 // the last 30 days of traffic (rounded). No money, no deals, no word about the analytics behind /login/admin.
 import type { CSSProperties } from "react";
 import type { Metadata } from "next";
-import { compact, contactLinks, type FormatKey } from "@/server/domain/landing";
+import { compact, contactLinks, reachStat, type FormatKey } from "@/server/domain/landing";
 import { cachedLandingData } from "@/server/queries/landing";
 import { FormatArt } from "./_landing/art";
 import { Ask } from "./_landing/ask";
@@ -33,14 +33,15 @@ export default async function Landing() {
   const d = await cachedLandingData();
   const t = d.totals;
   const formatTitle = Object.fromEntries(d.formats.map((f) => [f.key, f.title])) as Record<FormatKey, string>;
+  const reach = reachStat(t.tier1Share, t.countries);
   const stats = [
     t.pageViews > 0 && { v: <CountUp value={t.pageViews} />, l: "page views a month" },
     t.impressions > 0 && { v: <CountUp value={t.impressions} />, l: "ad impressions a month" },
     { v: <CountUp value={t.sites} kind="int" ms={900} />, l: "owned & operated sites" },
-    t.tier1Share > 0 ? { v: <CountUp value={t.tier1Share} kind="percent" />, l: "of traffic from Tier-1 countries" } : t.countries > 0 && { v: <CountUp value={t.countries} kind="int" />, l: "countries" },
+    reach?.kind === "tier1" ? { v: <CountUp value={reach.value} kind="percent" />, l: "of traffic from Tier-1 countries" } : reach && { v: <CountUp value={reach.value} kind="int" />, l: "countries reached" },
   ].filter(Boolean) as { v: React.ReactNode; l: string }[];
   const marquee = d.sites.map((s) => s.domain);
-  const openNow = d.formats.filter((f) => f.status === "open").length;
+  const openNow = t.openFormats;
   const ways = contactLinks(d.contact);
   const nav = [
     d.niches.length > 0 && { href: "#niches", label: "Niches" }, { href: "#sites", label: "Sites" }, { href: "#formats", label: "Formats" },
@@ -122,10 +123,11 @@ export default async function Landing() {
                 <h3>{f.title}<small>{f.tagline}</small></h3>
                 <p>{f.description}</p>
                 <div className="lp-format-foot">
-                  {f.status === "open" && <span className="lp-badge is-open"><span className="lp-dot" />Open on {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
-                  {f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout on {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
-                  {f.status === "booked" && <span className="lp-badge">Fully booked · join the waitlist</span>}
-                  {f.impressions > 0 && <span className="lp-vol"><b className="lp-num">{compact(f.impressions)}</b> impressions / mo</span>}
+                  {f.key === "other" && <span className="lp-badge">On request</span>}
+                  {f.key !== "other" && f.status === "open" && <span className="lp-badge is-open"><span className="lp-dot" />Open on {f.openSites} {f.openSites === 1 ? "site" : "sites"}</span>}
+                  {f.key !== "other" && f.status === "rotation" && <span className="lp-badge is-rotation"><i />Buyout on {f.rotationSites} {f.rotationSites === 1 ? "site" : "sites"}</span>}
+                  {f.key !== "other" && f.status === "booked" && <span className="lp-badge">Booked now · ask for the next slot</span>}
+                  {f.key !== "other" && f.impressions > 0 && <span className="lp-vol"><b className="lp-num">{compact(f.impressions)}</b> impressions / mo</span>}
                 </div>
                 <div className="lp-format-ask"><Ask pick={{ format: f.key }} /></div>
               </article>

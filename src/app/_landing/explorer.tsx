@@ -33,7 +33,7 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
                   <span className="lp-niche-orb" />
                   <span className="lp-niche-top"><i />{n.sites} {n.sites === 1 ? "site" : "sites"}</span>
                   <h3>{n.title}</h3>
-                  <span className="lp-niche-meta"><b className="lp-num">{n.pageViews > 0 ? compact(n.pageViews) : "—"}</b> page views / mo</span>
+                  <span className="lp-niche-meta">{n.pageViews > 0 ? <><b className="lp-num">{compact(n.pageViews)}</b> page views / mo</> : "Volumes on request"}</span>
                   <span className="lp-bar" style={{ "--w": `${Math.max(4, Math.round(n.share * 100))}%` } as React.CSSProperties}><i /></span>
                 </button>
               </div>
