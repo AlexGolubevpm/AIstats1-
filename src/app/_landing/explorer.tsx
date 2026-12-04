@@ -24,7 +24,7 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
       {niches.length > 0 && (
         <section className="lp-sec lp-wrap" id="niches">
           <span className="lp-eyebrow" data-reveal>Niches</span>
-          <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>Audiences that know <span className="lp-serif lp-grad">exactly</span> what they came for.</h2>
+          <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>Audiences that know <span className="lp-soft">exactly</span> what they came for.</h2>
           <p className="lp-lead" data-reveal style={{ "--i": 2 } as React.CSSProperties}>Every niche is a cluster of sites with one audience. Pick one to see its sites.</p>
           <div className="lp-niches" data-testid="lp-niches">
             {niches.map((n, i) => (
@@ -46,7 +46,7 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
         <div className="lp-head">
           <div>
             <span className="lp-eyebrow" data-reveal>Sites</span>
-            <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>{sites.length} sites, <span className="lp-serif lp-grad">one</span> desk.</h2>
+            <h2 className="lp-h2" data-reveal style={{ "--i": 1 } as React.CSSProperties}>{sites.length} sites, <span className="lp-soft">one</span> desk.</h2>
           </div>
         </div>
         <div className="lp-filter" data-reveal data-testid="lp-filter">

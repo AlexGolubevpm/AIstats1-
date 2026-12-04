@@ -107,4 +107,4 @@
 
 ## Доступ
 
-Одна страница `/login/admin` с логином и паролем (`APP_LOGIN`, по умолчанию `Admin`, и `APP_PASSWORD`); пользователь один. После входа ставится httpOnly-cookie на 30 дней. Все страницы и `/api/*`, кроме `/`, `/dmca`, `/api/dmca`, `/api/leads`, `/robots.txt`, `/api/health` и `/api/mcp`, закрыты; страницы без сессии отвечают 404 ([ADR 0024](../adr/0024-public-domain-dmca.md)). У `/api/mcp` своя авторизация по Bearer-токену.
+Одна страница `/login/admin` с логином и паролем (`APP_LOGIN`, по умолчанию `Admin`, и `APP_PASSWORD`); пользователь один. После входа ставится httpOnly-cookie на 30 дней. Все страницы и `/api/*`, кроме `/`, `/dmca`, `/api/dmca`, `/api/leads`, `/robots.txt`, `/brand/*`, `/icon.png`, `/api/health` и `/api/mcp`, закрыты; страницы без сессии отвечают 404 ([ADR 0024](../adr/0024-public-domain-dmca.md)). У `/api/mcp` своя авторизация по Bearer-токену.

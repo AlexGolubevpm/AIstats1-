@@ -7,7 +7,6 @@ import { contactLinks } from "@/server/domain/landing";
 import { DMCA_FILE_TYPES, DMCA_LIMITS, DMCA_SLA_H, dmcaDomains, pickDomain } from "@/server/services/dmca";
 import { readLandingSettings } from "@/server/services/landing";
 import { LpDefs, LpFooter, LpNav } from "../_landing/chrome";
-import { IconMail } from "../_landing/icons";
 import { Motion } from "../_landing/motion";
 import "../_landing/landing.css";
 import { DmcaForm } from "./form";
@@ -31,39 +30,19 @@ export default async function Dmca({ searchParams }: { searchParams: Promise<{ s
       <main className="lp-doc">
         <div className="lp-aurora"><b /><b /><b /></div>
         <div className="lp-grid" />
+        <div className="lp-x" aria-hidden /><i aria-hidden />
         <div className="lp-wrap">
           <div className="lp-doc-head">
             <span className="lp-eyebrow" data-reveal>Copyright</span>
-            <h1 className="lp-h1" data-reveal style={{ "--i": 1 } as React.CSSProperties}>DMCA <span className="lp-serif lp-grad">notice</span></h1>
+            <h1 className="lp-h1" data-reveal style={{ "--i": 1 } as React.CSSProperties}>DMCA <span className="lp-soft">notice</span></h1>
             <p className="lp-sub" data-reveal style={{ "--i": 2 } as React.CSSProperties}>
               If you believe that material on one of our sites infringes your copyright, send us a notice below. We review every notice
               and respond within {DMCA_SLA_H} hours.
             </p>
           </div>
-          <div className="lp-doc-grid">
-            <div className="lp-panel" data-reveal style={{ "--i": 3 } as React.CSSProperties}>
-              <DmcaForm domains={domains} selected={selected} referrer={referrer} maxFiles={DMCA_LIMITS.files} types={Object.keys(DMCA_FILE_TYPES)} />
-            </div>
-            <aside className="lp-aside" data-reveal style={{ "--i": 4 } as React.CSSProperties}>
-              <div className="lp-panel">
-                <h2>What happens next</h2>
-                <ol className="lp-track">
-                  <li><b>You send the notice</b>You get a reference number right away.</li>
-                  <li><b>We review it</b>Every notice is read by a person, within {DMCA_SLA_H} hours.</li>
-                  <li><b>We reply by e-mail</b>To the address you leave in the form.</li>
-                </ol>
-              </div>
-              <div className="lp-panel">
-                <h2>What a notice needs</h2>
-                <p>Fields marked * are required by the Digital Millennium Copyright Act, 17 U.S.C. § 512(c)(3): the exact URLs, the work they infringe, your contact details, two statements and a signature.</p>
-              </div>
-              {ways.email && (
-                <a href={ways.email.href} className="lp-way" data-testid="dmca-mail"><span className="lp-way-ico"><IconMail /></span><span><small>Prefer e-mail?</small>{ways.email.label}</span></a>
-              )}
-            </aside>
-          </div>
+          <DmcaForm domains={domains} selected={selected} referrer={referrer} maxFiles={DMCA_LIMITS.files} types={Object.keys(DMCA_FILE_TYPES)} slaHours={DMCA_SLA_H} mail={ways.email} />
           <p className="lp-note">
-            Please note: under 17 U.S.C. § 512(f) you may be liable for damages if you knowingly misrepresent that material is infringing.
+            Fields marked * are required by the Digital Millennium Copyright Act, 17 U.S.C. § 512(c)(3). Please note: under 17 U.S.C. § 512(f) you may be liable for damages if you knowingly misrepresent that material is infringing.
           </p>
         </div>
       </main>
