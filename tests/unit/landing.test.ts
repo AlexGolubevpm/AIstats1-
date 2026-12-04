@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PLACEMENTS } from "@/server/domain/inventory";
-import { PUBLIC_FORMATS, availability, compact, normalizeLanding, publicFormat, roundPublic } from "@/server/domain/landing";
+import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, roundPublic } from "@/server/domain/landing";
 import { leadAlert } from "@/server/services/landing";
 
 describe("the landing reads the inventory as an advertiser would", () => {
@@ -31,7 +31,16 @@ describe("the landing reads the inventory as an advertiser would", () => {
       .toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: [], email: "a@b.co", telegram: "xhub_ads" });
     expect(normalizeLanding({ telegram: "@ok_name" }).telegram).toBe("ok_name");
     expect(normalizeLanding({ telegram: "bad name!" }).telegram).toBeNull();
-    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: null, telegram: null });
+  });
+  it("contacts: the ad desk's own by default, the owner's once set, hidden once cleared; links carry the subject", () => {
+    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" });
+    expect(normalizeLanding({ hiddenBundles: ["top"] })).toMatchObject({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" }); // saved before contacts existed
+    expect(normalizeLanding({ email: "", telegram: null })).toMatchObject({ email: null, telegram: null }); // cleared on purpose
+    expect(contactLinks({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" })).toEqual({
+      email: { label: "ads@xhubtraffic.com", href: "mailto:ads@xhubtraffic.com?subject=Advertising%20on%20XHub%20Traffic" },
+      telegram: { label: "@daniil_xhubtraffic", href: "https://t.me/daniil_xhubtraffic" } });
+    expect(contactLinks({ email: null, telegram: null }, "DMCA notice")).toEqual({ email: null, telegram: null });
+    expect(contactLinks({ email: "a@b.co", telegram: null }, "DMCA notice").email?.href).toBe("mailto:a@b.co?subject=DMCA%20notice");
   });
   it("the alert of a request: who, what they want, the text; public input escaped", () => {
     const t = leadAlert({ number: 3, name: "<i>Ann</i>", company: "Ads & Co", email: "a@b.co", contact: "@ann", niches: ["jav"], formats: ["popunder", "native"], budget: "$1k – $5k / mo", message: "Dating offer, US" }, "https://x.test");

@@ -11,7 +11,7 @@ export function LandingForm({ email, telegram, bundles, sites }: {
   return (
     <ActionForm action={saveLandingAction} submit="Сохранить" submitSize="sm" className="flex flex-col gap-6">
       <div className="grid gap-3 sm:grid-cols-2" data-testid="landing-contacts">
-        <FormField name="email" label="E-mail для рекламодателей" hint="показывается рядом с формой заявки; пусто — не показывать"><Input name="email" type="email" defaultValue={email} placeholder="ads@xhubtraffic.com" /></FormField>
+        <FormField name="email" label="E-mail для рекламодателей" hint="на всех экранах лендинга и на странице DMCA; пусто — не показывать"><Input name="email" type="email" defaultValue={email} placeholder="ads@xhubtraffic.com" /></FormField>
         <FormField name="telegram" label="Telegram" hint="@имя или ссылка t.me/…"><Input name="telegram" defaultValue={telegram ? `@${telegram}` : ""} placeholder="@xhub_ads" /></FormField>
       </div>
       <div>

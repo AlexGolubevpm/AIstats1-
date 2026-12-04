@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import { compact, type FormatKey } from "@/server/domain/landing";
 import type { LandingNiche, LandingSite } from "@/server/queries/landing";
+import { Ask } from "./ask";
 
 const FIRST = 9;
 
@@ -55,6 +56,7 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
           ))}
           <button type="button" className={`lp-chip${open ? " is-on" : ""}`} onClick={() => { setOpen((v) => !v); setAll(false); }} style={{ marginLeft: "auto" }} aria-pressed={open} data-testid="lp-open-only"><i />Open now</button>
         </div>
+        <p className="lp-count" aria-live="polite">{list.length} {list.length === 1 ? "site" : "sites"}{niche && color.get(niche) ? ` in ${color.get(niche)!.title}` : ""}{open ? " with an open placement" : ""} · formats marked <span className="lp-fmt is-open">like this</span> are open now</p>
         {list.length === 0 ? <div className="lp-empty">No sites match — try another niche.</div> : (
           <div className="lp-sites" data-testid="lp-sites" key={`${niche}|${open}|${all}`}>
             {shown.map((s, i) => (
@@ -69,6 +71,10 @@ export function Explorer({ niches, sites, formatTitle }: { niches: LandingNiche[
                 </div>
                 <div className="lp-site-row">
                   {s.formats.map((k) => <span key={k} className={`lp-fmt${s.open.includes(k) ? " is-open" : ""}`} title={s.open.includes(k) ? "Open now" : undefined}>{formatTitle[k]}</span>)}
+                </div>
+                <div className="lp-site-foot">
+                  <span>{s.open.length > 0 ? `${s.open.length} ${s.open.length === 1 ? "format" : "formats"} open now` : "Buyout on request"}</span>
+                  <Ask pick={{ site: s.domain, niche: niche ?? undefined }} />
                 </div>
               </article>
             ))}

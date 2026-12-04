@@ -62,8 +62,11 @@ export function compact(n: number): string {
 
 /** What the owner chose to show: niches (bundles) and sites can be hidden, a niche renamed for the public, contacts set. */
 export interface LandingSettings { hiddenBundles: string[]; bundleTitles: Record<string, string>; hiddenSites: string[]; email: string | null; telegram: string | null }
-export const DEFAULT_LANDING: LandingSettings = { hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: null, telegram: null };
+/** The network's ad desk: where the landing sends people unless the owner changes or clears it in the settings. */
+export const DEFAULT_CONTACT = { email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" } as const;
+export const DEFAULT_LANDING: LandingSettings = { hiddenBundles: [], bundleTitles: {}, hiddenSites: [], ...DEFAULT_CONTACT };
 
+/** A contact that was never set is the default one; one the owner cleared (saved empty) stays hidden. */
 export function normalizeLanding(raw: unknown): LandingSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))] : []);
@@ -71,5 +74,17 @@ export function normalizeLanding(raw: unknown): LandingSettings {
   const titles = Object.fromEntries(Object.entries(r.bundleTitles && typeof r.bundleTitles === "object" ? (r.bundleTitles as Record<string, unknown>) : {})
     .filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, String(v).trim().slice(0, 40)]));
   const tg = text(r.telegram, 64)?.replace(/^(https?:\/\/)?t\.me\//i, "").replace(/^@/, "") ?? null;
-  return { hiddenBundles: list(r.hiddenBundles), bundleTitles: titles, hiddenSites: list(r.hiddenSites), email: text(r.email, 254), telegram: tg && /^[A-Za-z0-9_]{3,64}$/.test(tg) ? tg : null };
+  return {
+    hiddenBundles: list(r.hiddenBundles), bundleTitles: titles, hiddenSites: list(r.hiddenSites),
+    email: "email" in r ? text(r.email, 254) : DEFAULT_CONTACT.email,
+    telegram: "telegram" in r ? (tg && /^[A-Za-z0-9_]{3,64}$/.test(tg) ? tg : null) : DEFAULT_CONTACT.telegram,
+  };
+}
+
+/** Links of a contact: a mail with the subject filled in, a Telegram chat. */
+export function contactLinks(c: { email: string | null; telegram: string | null }, subject = "Advertising on XHub Traffic") {
+  return {
+    email: c.email ? { label: c.email, href: `mailto:${c.email}?subject=${encodeURIComponent(subject)}` } : null,
+    telegram: c.telegram ? { label: `@${c.telegram}`, href: `https://t.me/${c.telegram}` } : null,
+  };
 }

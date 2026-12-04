@@ -55,6 +55,7 @@ describe("landing data (ADR 0025)", () => {
     expect(d.sites[1].formats).not.toContain("native");
     expect(d.geo.map((g) => g.code)).toEqual(["US", "IN", "DE"]);
     expect(d.devices.map((x) => [x.key, x.share])).toEqual([["mobile", 0.75], ["desktop", 0.25]]);
+    expect(d.contact).toEqual({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" }); // nothing saved yet: the ad desk's own
     expect(JSON.stringify(d)).not.toMatch(/revenue|price|Buyer|deal/i);
   });
 
@@ -69,6 +70,8 @@ describe("landing data (ADR 0025)", () => {
     expect(d.totals).toMatchObject({ sites: 2, pageViews: 950_000 });
     expect(d.contact).toEqual({ email: "ads@x.co", telegram: "xhub_ads" });
     expect(JSON.stringify(d)).not.toContain("gamma.test");
+    await saveLandingSettings(db, { hiddenBundles: ["top"], email: "", telegram: "" }); // cleared: no contact block at all
+    expect((await landingData(db, TODAY)).contact).toEqual({ email: null, telegram: null });
     await expect(saveLandingSettings(db, { email: "nope" })).rejects.toMatchObject({ field: "email" });
     await expect(saveLandingSettings(db, { telegram: "bad name!" })).rejects.toMatchObject({ field: "telegram" });
   });
