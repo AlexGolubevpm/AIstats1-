@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PLACEMENTS } from "@/server/domain/inventory";
-import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, reachStat, roundPublic } from "@/server/domain/landing";
+import { PUBLIC_FORMATS, availability, compact, contactLinks, cpmText, normalizeLanding, publicCpm, publicFormat, reachStat, roundPublic } from "@/server/domain/landing";
 import { leadAlert } from "@/server/services/landing";
-import { nicheCols } from "@/app/_landing/explorer";
 
 describe("the landing reads the inventory as an advertiser would", () => {
   it("every default place folds into a public format family, none into «custom»", () => {
@@ -34,18 +33,23 @@ describe("the landing reads the inventory as an advertiser would", () => {
     expect(reachStat(0, 1)).toBeNull();
     expect(reachStat(0, 0)).toBeNull();
   });
-  it("the niche grid never leaves one card alone in the last row", () => {
-    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(nicheCols)).toEqual([1, 2, 3, 4, 5, 3, 4, 4, 3, 5]);
-    for (let n = 6; n <= 30; n++) expect(n % nicheCols(n) === 1, `${n} niches`).toBe(false);
+  it("the CPM of a format: two digits, nothing on a thin sample or without earnings; written like a rate card", () => {
+    expect(publicCpm(712.4, 1_000_000)).toBe(0.71);
+    expect(publicCpm(1_384, 1_000_000)).toBe(1.4);
+    expect(publicCpm(12_600, 1_000_000)).toBe(13);
+    expect(publicCpm(5, 9_999)).toBeNull(); // too few impressions to call it a rate
+    expect(publicCpm(0, 5_000_000)).toBeNull();
+    expect([cpmText(0.71), cpmText(1.4), cpmText(13)]).toEqual(["$0.71", "$1.40", "$13"]);
   });
   it("settings: lists deduplicated, empty names dropped, Telegram as a bare username or nothing", () => {
     expect(normalizeLanding({ hiddenBundles: ["top", "top", 5], bundleTitles: { jav: " Japanese ", gay: "" }, hiddenSites: "x", email: " a@b.co ", telegram: "https://t.me/xhub_ads" }))
-      .toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: [], email: "a@b.co", telegram: "xhub_ads" });
+      .toEqual({ hiddenBundles: ["top"], bundleTitles: { jav: "Japanese" }, hiddenSites: [], email: "a@b.co", telegram: "xhub_ads", showCpm: true });
+    expect(normalizeLanding({ showCpm: false }).showCpm).toBe(false);
     expect(normalizeLanding({ telegram: "@ok_name" }).telegram).toBe("ok_name");
     expect(normalizeLanding({ telegram: "bad name!" }).telegram).toBeNull();
   });
   it("contacts: the ad desk's own by default, the owner's once set, hidden once cleared; links carry the subject", () => {
-    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" });
+    expect(normalizeLanding(null)).toEqual({ hiddenBundles: [], bundleTitles: {}, hiddenSites: [], email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic", showCpm: true });
     expect(normalizeLanding({ hiddenBundles: ["top"] })).toMatchObject({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" }); // saved before contacts existed
     expect(normalizeLanding({ email: "", telegram: null })).toMatchObject({ email: null, telegram: null }); // cleared on purpose
     expect(contactLinks({ email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" })).toEqual({

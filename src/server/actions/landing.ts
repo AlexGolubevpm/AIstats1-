@@ -17,6 +17,7 @@ export async function saveLandingAction(_: ActionResult, f: FormData): Promise<A
       hiddenBundles: bundles.filter((b) => f.get(`bundle:${b.slug}`) !== "1").map((b) => b.slug),
       bundleTitles: Object.fromEntries(bundles.map((b) => [b.slug, str(f, `title:${b.slug}`)])),
       hiddenSites: sites.filter((s) => f.get(`site:${s.domain}`) !== "1").map((s) => s.domain),
+      showCpm: f.get("showCpm") === "1",
     });
     dropLandingCache();
     revalidatePath("/settings/landing"); revalidatePath("/");

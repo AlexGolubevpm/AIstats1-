@@ -45,7 +45,7 @@ test("mobile: drawer menu, no horizontal overflow on every page", async ({ page 
   await expect(page.getByRole("button", { name: "Применить" })).toBeVisible();
 });
 
-test("mobile: the landing fits the phone — nothing overflows, the niches filter the sites, the request form is reachable", async ({ page }) => {
+test("mobile: the landing fits the phone — nothing overflows, a bundle opens with its sites and rates, the request form is reachable", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Adult traffic");
   const fits = async (where: string) => {
@@ -61,8 +61,11 @@ test("mobile: the landing fits the phone — nothing overflows, the niches filte
   await menu.getByRole("link", { name: "Formats" }).tap();
   await expect(menu.locator(".lp-sheet")).toBeHidden();
   await expect(page.getByTestId("lp-formats")).toBeInViewport();
-  await page.getByTestId("lp-niches").locator("[data-niche=gay]").tap();
-  await expect(page.getByTestId("lp-sites").locator("article")).toHaveCount(3);
+  await page.getByTestId("lp-bundles").locator("[data-niche=gay]").tap();
+  await expect(page.getByTestId("lp-bundle-sites").locator("tbody tr")).toHaveCount(3);
+  // the bundle's formats fit the phone with their volume and CPM in sight
+  await expect(page.getByTestId("lp-bundle-formats").locator("[data-format=popunder] [data-cpm]")).toBeInViewport({ ratio: 1 });
+  await fits("landing, a bundle open");
   await page.getByTestId("lp-lead-form").scrollIntoViewIfNeeded();
   await expect(page.getByTestId("lp-lead-form").getByRole("button", { name: "Get rates" })).toBeVisible();
   await fits("landing after scroll");

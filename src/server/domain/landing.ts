@@ -60,6 +60,22 @@ export function reachStat(tier1Share: number, countries: number): { kind: "tier1
   return countries > 1 ? { kind: "countries", value: countries } : null;
 }
 
+/**
+ * The CPM the landing shows for a format: what the places earned per 1,000 impressions while they ran in the
+ * networks' rotation (never the money of a direct deal). Two significant digits, and nothing at all on a thin
+ * sample — a rate read off a few thousand impressions is noise.
+ */
+export const CPM_MIN_IMPS = 10_000;
+export function publicCpm(revenue: number, imps: number): number | null {
+  if (!(revenue > 0) || !(imps >= CPM_MIN_IMPS)) return null;
+  const v = (revenue / imps) * 1000;
+  const p = 10 ** (Math.floor(Math.log10(v)) - 1);
+  const r = Math.round(v / p) * p;
+  return r > 0 ? Number(r.toPrecision(2)) : null;
+}
+/** "$0.72", "$1.40", "$12" — a rate the way a rate card writes it. */
+export const cpmText = (v: number) => `$${v >= 10 ? Math.round(v) : v.toFixed(2)}`;
+
 /** "12.4M", "850K", "1.05B" — the way a media kit writes volumes. */
 export function compact(n: number): string {
   const v = roundPublic(n);
@@ -71,10 +87,10 @@ export function compact(n: number): string {
 }
 
 /** What the owner chose to show: niches (bundles) and sites can be hidden, a niche renamed for the public, contacts set. */
-export interface LandingSettings { hiddenBundles: string[]; bundleTitles: Record<string, string>; hiddenSites: string[]; email: string | null; telegram: string | null }
+export interface LandingSettings { hiddenBundles: string[]; bundleTitles: Record<string, string>; hiddenSites: string[]; email: string | null; telegram: string | null; showCpm: boolean }
 /** The network's ad desk: where the landing sends people unless the owner changes or clears it in the settings. */
 export const DEFAULT_CONTACT = { email: "ads@xhubtraffic.com", telegram: "daniil_xhubtraffic" } as const;
-export const DEFAULT_LANDING: LandingSettings = { hiddenBundles: [], bundleTitles: {}, hiddenSites: [], ...DEFAULT_CONTACT };
+export const DEFAULT_LANDING: LandingSettings = { hiddenBundles: [], bundleTitles: {}, hiddenSites: [], ...DEFAULT_CONTACT, showCpm: true };
 
 /** A contact that was never set is the default one; one the owner cleared (saved empty) stays hidden. */
 export function normalizeLanding(raw: unknown): LandingSettings {
@@ -88,6 +104,7 @@ export function normalizeLanding(raw: unknown): LandingSettings {
     hiddenBundles: list(r.hiddenBundles), bundleTitles: titles, hiddenSites: list(r.hiddenSites),
     email: "email" in r ? text(r.email, 254) : DEFAULT_CONTACT.email,
     telegram: "telegram" in r ? (tg && /^[A-Za-z0-9_]{3,64}$/.test(tg) ? tg : null) : DEFAULT_CONTACT.telegram,
+    showCpm: r.showCpm !== false, // the owner asked for rates on the page; off only when switched off
   };
 }
 

@@ -3,8 +3,8 @@ import { ActionForm, FormField } from "@/components/forms/action-form";
 import { Input } from "@/components/ui/input";
 import { saveLandingAction } from "@/server/actions/landing";
 
-export function LandingForm({ email, telegram, bundles, sites }: {
-  email: string; telegram: string;
+export function LandingForm({ email, telegram, showCpm, bundles, sites }: {
+  email: string; telegram: string; showCpm: boolean;
   bundles: { slug: string; title: string; color: string; sites: number; shown: boolean; publicTitle: string }[];
   sites: { domain: string; paused: boolean; shown: boolean }[];
 }) {
@@ -14,6 +14,10 @@ export function LandingForm({ email, telegram, bundles, sites }: {
         <FormField name="email" label="E-mail для рекламодателей" hint="на всех экранах лендинга и на странице DMCA; пусто — не показывать"><Input name="email" type="email" defaultValue={email} placeholder="ads@xhubtraffic.com" /></FormField>
         <FormField name="telegram" label="Telegram" hint="@имя или ссылка t.me/…"><Input name="telegram" defaultValue={telegram ? `@${telegram}` : ""} placeholder="@xhub_ads" /></FormField>
       </div>
+      <label className="flex items-start gap-2 text-sm" data-testid="landing-cpm">
+        <input type="checkbox" name="showCpm" value="1" defaultChecked={showCpm} className="mt-1" />
+        <span>Показывать средний CPM по форматам<span className="block text-xs text-muted">Сколько места формата заработали на 1000 показов в ротации сеток за 30 дней, округлённо. Деньги прямых сделок в расчёт не входят. Без галочки вместо ставки — «on request».</span></span>
+      </label>
       <div>
         <h3 className="text-sm font-medium">Ниши (бандлы)</h3>
         <p className="mt-1 text-xs text-muted">Снимите галочку у служебных бандлов («Топ-сайты» и т. п.). Публичное название — как ниша называется на лендинге; пусто — как бандл.</p>
