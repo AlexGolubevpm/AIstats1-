@@ -136,9 +136,13 @@ export default async function Landing() {
         <Explorer niches={d.niches} sites={d.sites} formatTitle={formatTitle} />
 
         <section className="lp-sec lp-wrap" id="formats">
-          <span className="lp-eyebrow" data-reveal>Formats</span>
-          <h2 className="lp-h2" data-reveal style={i(1)}>Every placement on the page, <span className="lp-soft">yours to book.</span></h2>
-          <p className="lp-lead" data-reveal style={i(2)}>Availability comes straight from our inventory. <b>Open</b> is free today; <b>buyout</b> runs in rotation and can be taken over by a direct deal.</p>
+          <div className="lp-head2">
+            <div>
+              <span className="lp-eyebrow" data-reveal>Formats</span>
+              <h2 className="lp-h2" data-reveal style={i(1)}>Every placement on the page, <span className="lp-soft">yours to book.</span></h2>
+            </div>
+            <p className="lp-lead" data-reveal style={i(2)}>Availability comes straight from our inventory. <b>Open</b> is free today; <b>buyout</b> runs in rotation and can be taken over by a direct deal.</p>
+          </div>
           <div className="lp-formats" data-testid="lp-formats">
             {d.formats.map((f, k) => (
               <article key={f.key} className="lp-card lp-format" data-spot data-reveal style={i(k % 3)} data-format={f.key} data-status={f.status}>
@@ -181,8 +185,15 @@ export default async function Landing() {
                   <div className="lp-tiers">{d.tiers.map((x, k) => <i key={x.tier} style={{ "--w": x.share, "--c": TIER_COLOR[x.tier - 1] ?? "#666", "--i": k } as CSSProperties} />)}</div>
                   <div className="lp-legend">{d.tiers.map((x) => <span key={x.tier} style={{ "--c": TIER_COLOR[x.tier - 1] ?? "#666" } as CSSProperties}><i />Tier {x.tier} <b className="lp-num">{Math.round(x.share * 100)}%</b></span>)}</div>
                 </div>
+                {t.countries > 1 && (
+                  <div className="lp-card" data-spot data-reveal style={i(2)} data-testid="lp-countries">
+                    <h3>Reach</h3>
+                    <div className="lp-big"><CountUp value={t.countries} kind="int" /><small>countries</small></div>
+                    <p className="lp-fact">with traffic on our sites in the last 30 days</p>
+                  </div>
+                )}
                 {d.devices.length > 0 && (
-                  <div className="lp-card" data-spot data-reveal style={i(2)}>
+                  <div className="lp-card" data-spot data-reveal style={i(3)}>
                     <h3>Devices</h3>
                     <div className="lp-big"><CountUp value={d.devices[0].share} kind="percent" /><small>{d.devices[0].key}</small></div>
                     <div className="lp-legend">{d.devices.slice(1).map((x) => <span key={x.key}>{x.key} <b className="lp-num">{Math.round(x.share * 100)}%</b></span>)}</div>

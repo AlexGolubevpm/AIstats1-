@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_PLACEMENTS } from "@/server/domain/inventory";
 import { PUBLIC_FORMATS, availability, compact, contactLinks, normalizeLanding, publicFormat, reachStat, roundPublic } from "@/server/domain/landing";
 import { leadAlert } from "@/server/services/landing";
+import { nicheCols } from "@/app/_landing/explorer";
 
 describe("the landing reads the inventory as an advertiser would", () => {
   it("every default place folds into a public format family, none into «custom»", () => {
@@ -32,6 +33,10 @@ describe("the landing reads the inventory as an advertiser would", () => {
     expect(reachStat(0.11, 187)).toEqual({ kind: "countries", value: 187 });
     expect(reachStat(0, 1)).toBeNull();
     expect(reachStat(0, 0)).toBeNull();
+  });
+  it("the niche grid never leaves one card alone in the last row", () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(nicheCols)).toEqual([1, 2, 3, 4, 5, 3, 4, 4, 3, 5]);
+    for (let n = 6; n <= 30; n++) expect(n % nicheCols(n) === 1, `${n} niches`).toBe(false);
   });
   it("settings: lists deduplicated, empty names dropped, Telegram as a bare username or nothing", () => {
     expect(normalizeLanding({ hiddenBundles: ["top", "top", 5], bundleTitles: { jav: " Japanese ", gay: "" }, hiddenSites: "x", email: " a@b.co ", telegram: "https://t.me/xhub_ads" }))
