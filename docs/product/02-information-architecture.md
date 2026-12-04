@@ -21,9 +21,11 @@
 /settings/networks         Сетки: цвет, тип, порядок в легенде
 /settings/integrations     Токены, статус ингеста, ручной перезапуск, нераспознанные гео
 /settings/access           Пароль, MCP-токен
-/login/admin               Вход по паролю (публично: / — заглушка, /dmca — форма жалобы)
+/settings/landing          Что показывает лендинг: ниши, сайты, контакты
+/login/admin               Вход по паролю (публично: / — лендинг для рекламодателей, /dmca — форма жалобы)
 /overview                  Сводка
 /complaints                DMCA-жалобы
+/leads                     Заявки рекламодателей с лендинга
 ```
 
 Отличия от спецификации (обоснование в [ADR-0002](../adr/0002-deals-top-level-page.md)):
@@ -105,4 +107,4 @@
 
 ## Доступ
 
-Одна страница `/login/admin` с логином и паролем (`APP_LOGIN`, по умолчанию `Admin`, и `APP_PASSWORD`); пользователь один. После входа ставится httpOnly-cookie на 30 дней. Все страницы и `/api/*`, кроме `/`, `/dmca`, `/api/dmca`, `/api/health` и `/api/mcp`, закрыты; страницы без сессии отвечают 404 ([ADR 0024](../adr/0024-public-domain-dmca.md)). У `/api/mcp` своя авторизация по Bearer-токену.
+Одна страница `/login/admin` с логином и паролем (`APP_LOGIN`, по умолчанию `Admin`, и `APP_PASSWORD`); пользователь один. После входа ставится httpOnly-cookie на 30 дней. Все страницы и `/api/*`, кроме `/`, `/dmca`, `/api/dmca`, `/api/leads`, `/robots.txt`, `/api/health` и `/api/mcp`, закрыты; страницы без сессии отвечают 404 ([ADR 0024](../adr/0024-public-domain-dmca.md)). У `/api/mcp` своя авторизация по Bearer-токену.

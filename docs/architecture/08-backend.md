@@ -81,6 +81,7 @@ tests/                       см. 10-testing
 | `FactRevenueFormatGeo` | новая: `date, siteId, format, countryCode`, pageLoads, impsOwn, clicks, revenueReported, predictedIncome | Разрез «Попсы по странам»: `country` с фильтром по зонам попсов (ADR 0023) |
 | `FactTrafficSourceTier` | новая: `date, siteId, sourceSlug, tierGroup` (`T12`), pageLoads, revenueReported, predictedIncome | Разрез «Источники на T1/T2»: `traffic_source` с фильтром по странам T1/T2 (ADR 0023) |
 | `DmcaComplaint` | новая: номер, сайт, URL (JSON), описание, e-mail, имя, компания, телефон, подпись, заявления, Referer, хеш IP, статус `NEW / IN_PROGRESS / CLOSED`, итог, кто, заметка, время взятия и закрытия | DMCA-жалобы с `/dmca` (ADR 0024), `services/dmca.ts` |
+| `Lead` | новая: номер, имя, компания, e-mail, контакт, ниши и форматы (JSON), бюджет, текст, статус `NEW / DONE`, заметка, хеш IP, время обработки | Заявки рекламодателей с лендинга (ADR 0025); настройки лендинга — `AppSetting landing` |
 | `DmcaFile` | новая: имя, тип, размер, `data` bytea | Вложения жалоб, отдаются только команде (`/api/complaints/files/:id`) |
 | `BidRate` | новая: `sourceSlug, siteId?, tier, cpm, loadsPerVisit, validFrom` | Бид CPM источника трафика по тиру, вводится на `/buying` (ADR 0023) |
 | `BuyingSlice` | новая: `key` (сайт\|период), `siteId`, `data` JSON | Кеш среза сайта «тиры × форматы» и «тиры × источники» из запросов ADOK с фильтрами (`siteSliceWith`, `src/server/services/buying.ts`) |
@@ -217,7 +218,7 @@ ADOK блокирует клиентов за частые запросы (на 
 ## Авторизация и безопасность
 
 - Один пользователь: логин `APP_LOGIN` (по умолчанию `Admin`, сравнивается без учёта регистра), пароль — bcrypt-хеш в базе (первый вход берёт `APP_PASSWORD` из env; `Sync server .env` с секретом `APP_PASSWORD` сбрасывает хеш и сессии), httpOnly + SameSite=Lax cookie сессии на 30 дней (`Secure` при `COOKIE_SECURE=1`), 5 неудачных попыток с IP → блокировка на 15 минут.
-- `proxy.ts` (Next 16) закрывает всё, кроме `/`, `/dmca`, `/api/dmca` (вне матчера: загрузка файлов), `/login/admin`, `/api/health`, `/api/mcp`. Страница без сессии отвечает 404 (переписывается на not-found), API — 401 ([ADR 0024](../adr/0024-public-domain-dmca.md)).
+- `proxy.ts` (Next 16) закрывает всё, кроме `/`, `/dmca`, `/api/dmca` (вне матчера: загрузка файлов), `/api/leads` (заявка с лендинга, ADR 0025), `/robots.txt`, `/login/admin`, `/api/health`, `/api/mcp`. Страница без сессии отвечает 404 (переписывается на not-found), API — 401 ([ADR 0024](../adr/0024-public-domain-dmca.md)).
 - MCP — отдельный Bearer-токен (хеш в базе) и отдельная роль Postgres без доступа к таблицам.
 - Секреты интеграций, которые задаёт деплой (ADOK, S3, пароль), — только в `.env` на сервере. Исключение — подключение Метрики из интерфейса ([ADR 0018](../adr/0018-metrika-oauth-ui.md)): секрет OAuth-приложения и токены Яндекса лежат в `AppSetting` (`metrika_oauth`) зашифрованными AES-256-GCM ключом `APP_SECRET` (`src/server/crypto.ts`; формат `v1:<iv>:<tag>:<ciphertext>`). Ключ генерирует деплой (`deploy/apply-env.sh`, один раз, не перезаписывается); без `.env` дамп базы токенов не раскрывает. Роль `mcp_reader` таблицу `AppSetting` не читает.
 

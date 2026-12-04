@@ -14,7 +14,8 @@ describe("secrets at rest", () => {
     expect(a).not.toContain("tok-123");
     expect(decryptSecret(a, "k1")).toBe("tok-123");
     expect(() => decryptSecret(a, "k2")).toThrow(BAD_KEY);
-    expect(() => decryptSecret(a.slice(0, -2) + "zz", "k1")).toThrow(BAD_KEY);
+    const at = a.lastIndexOf(":") + 1; // the first character of the ciphertext: all its six bits count, so the swap always changes the bytes
+    expect(() => decryptSecret(a.slice(0, at) + (a[at] === "A" ? "B" : "A") + a.slice(at + 1), "k1")).toThrow(BAD_KEY);
     expect(() => decryptSecret("garbage", "k1")).toThrow(BAD_KEY);
     expect(() => encryptSecret("x", "")).toThrow(/APP_SECRET/);
   });

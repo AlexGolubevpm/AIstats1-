@@ -28,7 +28,7 @@
 | Запрос | Ожидание |
 | --- | --- |
 | `https://xhubtraffic.com/admin/api/health` | 200, JSON со статусом |
-| `https://xhubtraffic.com/` | редирект на `/admin` → форма входа `/admin/login` (вариант с базовым путём; сейчас прод в корне: `/` — заглушка, вход `/login/admin`, ADR 0024) |
+| `https://xhubtraffic.com/` | редирект на `/admin` → форма входа `/admin/login` (вариант с базовым путём; сейчас прод в корне: `/` — лендинг для рекламодателей, вход `/login/admin`, ADR 0024 и 0025) |
 | `https://xhubtraffic.com/admin` | вход работает, после входа все ссылки начинаются с `/admin/` |
 | `https://xhubtraffic.com/robots.txt` | `Disallow: /` |
 | `https://xhubtraffic.com/anything` | 404 |
