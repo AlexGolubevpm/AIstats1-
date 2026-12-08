@@ -1,6 +1,6 @@
-// The ADOK request plan (ADR 0016): which per-site cuts the nightly job pulls, how many past days it
-// restates and whether the hourly totals re-read yesterday. The daily request budget is planned
-// from these, not hardcoded: every "requests per day" in the app comes from here.
+// The ADOK request plan (ADR 0016): which per-site cuts the nightly job pulls and how many past days it
+// restates. The daily request budget is planned from these, not hardcoded: every "requests per day"
+// in the app comes from here. The hourly totals are not a choice: yesterday and today, every hour (ADR 0026).
 import type { PrismaClient } from "@/generated/prisma/client";
 
 export const PLAN_KEY = "asg_cuts";
@@ -29,10 +29,13 @@ export const accountRequestsPerDay = (plan: AsgPlan) => 1 + (plan.cuts.spot_site
 export const UNLIMITED = 1_000_000;
 export const PLAN_MARGIN = 30;
 
-export interface AsgPlan { cuts: Record<CutKey, boolean>; restateDays: number; hourlyToday: boolean }
+/** Hourly account requests a day: one `website` request for yesterday and one for today, 24 times (ADR 0026). */
+export const HOURLY_REQUESTS = 48;
+
+export interface AsgPlan { cuts: Record<CutKey, boolean>; restateDays: number }
 export const DEFAULT_PLAN: AsgPlan = {
   cuts: { country: true, network: true, device: true, traffic_source: true, ad_type: true, spot_site: true, hour: true, platform: true, browser: false, popunder_geo: false, source_t12: false },
-  restateDays: 3, hourlyToday: true,
+  restateDays: 3,
 };
 export const RESTATE_CHOICES = [1, 2, 3] as const;
 
@@ -41,7 +44,7 @@ export function normalizePlan(raw: unknown): AsgPlan {
   const cuts = { ...DEFAULT_PLAN.cuts };
   for (const c of CUTS) cuts[c.key] = c.required ? true : typeof r.cuts?.[c.key] === "boolean" ? r.cuts[c.key] : DEFAULT_PLAN.cuts[c.key];
   const restateDays = RESTATE_CHOICES.includes(Number(r.restateDays) as 1) ? Number(r.restateDays) : DEFAULT_PLAN.restateDays;
-  return { cuts, restateDays, hourlyToday: typeof r.hourlyToday === "boolean" ? r.hourlyToday : DEFAULT_PLAN.hourlyToday };
+  return { cuts, restateDays };
 }
 
 export async function readPlan(db: PrismaClient): Promise<AsgPlan> {
@@ -71,7 +74,7 @@ export function planCost(plan: AsgPlan, sites: number, budget: number): PlanCost
   const perSite = enabledCuts(plan).length;
   const perDay = perDayRequests(plan, sites);
   const nightly = plan.restateDays * perDay;
-  const hourly = plan.hourlyToday ? 24 : 48;
+  const hourly = HOURLY_REQUESTS;
   const total = nightly + hourly;
   const reserve = total + PLAN_MARGIN;
   return { perSite, account: accountRequestsPerDay(plan), perDay, nightly, hourly, total, reserve, backfill: Math.max(0, budget - reserve), over: Math.max(0, total - budget) };

@@ -53,7 +53,7 @@ describe("AdSpyglass ingest", () => {
     expect(await raw.get(rawKey("adspyglass", "website", DATE, "r1"))).toHaveLength(2);
   });
 
-  it("country cut replaces the site total; a later total does not overwrite it", async () => {
+  it("country cut replaces the site total; a later total does not bring the ZZ row back", async () => {
     const { client } = fakeAsg((u) => u.searchParams.get("group_by") === "website"
       ? [{ name: "101. alpha.test", hits: 1000, broker_income: 5 }]
       : u.searchParams.get("platforms_ids[]") === "101" && u.searchParams.get("group_by") === "country"
@@ -66,6 +66,37 @@ describe("AdSpyglass ingest", () => {
     await ingestSiteTotals(deps, [DATE]);
     expect((await geoRows()).map((x) => x.countryCode)).toEqual(["JP", "US", "XX"]);
     expect(await db.unresolvedAlias.findMany()).toMatchObject([{ raw: "Atlantis", source: "adspyglass", rows: 1 }]);
+  });
+
+  it("a later site total restates the network side of a day that already has its cuts (2026-12-07: $314 here, $340 in AdSpyglass)", async () => {
+    // Networks report to AdSpyglass with a delay: the total of a finished day keeps growing after the nightly run took its cuts.
+    let website = [{ name: "101. alpha.test", hits: 1000, impressions: 900, broker_hits: 800, broker_income: 10, predicted_income: 11 }];
+    const country = [{ name: "Japan", iso: "JP", hits: 700, impressions: 600, predicted_income: 8.25 }, { name: "United States", iso: "US", hits: 300, impressions: 300, predicted_income: 2.75 }];
+    const device = [{ name: "Desktop", hits: 500, impressions: 450, predicted_income: 5.5 }, { name: "Mobile", hits: 500, impressions: 450, predicted_income: 5.5 }];
+    const ad_type = [{ name: "Popunder", hits: 600, impressions: 500, predicted_income: 8.8 }, { name: "Banner", hits: 400, impressions: 400, predicted_income: 2.2 }];
+    const hour = [{ name: "3", hits: 400, impressions: 360, predicted_income: 3.3 }, { name: "15", hits: 600, impressions: 540, predicted_income: 7.7 }];
+    const platform = [{ name: "Android", hits: 800, impressions: 720, predicted_income: 8.8 }, { name: "Windows", hits: 200, impressions: 180, predicted_income: 2.2 }];
+    const { client } = fakeAsg((u) => ({ website, country, device, ad_type, hour, platform } as Record<string, unknown>)[u.searchParams.get("group_by")!] ?? []);
+    const deps = { db, client, raw, runId: "s1" };
+    await ingestSiteGeo(deps, [DATE], "a");
+    const geo = async () => (await geoRows()).map((x) => [x.countryCode, x.pageLoads, Number(x.revenueReported), x.impsNetwork]);
+    expect(await geo()).toEqual([["JP", 700, 7.5, 533], ["US", 300, 2.5, 267]]);
+
+    website = [{ name: "101. alpha.test", hits: 1000, impressions: 900, broker_hits: 880, broker_income: 12, predicted_income: 11 }];
+    const r = await ingestSiteTotals({ ...deps, runId: "s2" }, [DATE]);
+    expect(await geo()).toEqual([["JP", 700, 9, 587], ["US", 300, 3, 293]]); // the site's own figures stay, the network side follows the total; no ZZ row
+    expect(r.rows).toBe(10); // 2 countries, 2 devices, 2 formats, 2 hours, 2 platforms
+    const sum = async (rows: Promise<{ revenueReported: unknown; impsNetwork: number }[]>) => { const x = await rows; return [x.reduce((a, y) => a + Number(y.revenueReported), 0), x.reduce((a, y) => a + y.impsNetwork, 0)]; };
+    expect((await db.factRevenueDevice.findMany({ orderBy: { device: "asc" } })).map((x) => [x.device, Number(x.revenueReported), x.impsNetwork])).toEqual([["DESKTOP", 6, 440], ["MOBILE", 6, 440]]);
+    expect((await db.factRevenueFormat.findMany({ orderBy: { revenueReported: "desc" } })).map((x) => [x.format, Number(x.revenueReported)])).toEqual([["POPUNDER", 9.6], ["BANNER", 2.4]]);
+    expect(await sum(db.factRevenueHour.findMany())).toEqual([12, 880]);
+    expect(await sum(db.factRevenueTech.findMany({ where: { kind: "PLATFORM" } }))).toEqual([12, 880]);
+    const [total] = await db.$queryRaw<{ r: number }[]>`SELECT SUM(revenue)::float8 r FROM v_site_geo_daily WHERE site_id = 'a'`;
+    expect(total.r).toBe(12);
+
+    // The same total again writes nothing.
+    expect((await ingestSiteTotals({ ...deps, runId: "s3" }, [DATE])).rows).toBe(0);
+    expect(await geo()).toEqual([["JP", 700, 9, 587], ["US", 300, 3, 293]]);
   });
 
   it("an empty country response keeps the site total as ZZ instead of wiping the day", async () => {
@@ -329,7 +360,7 @@ describe("format cut and the request plan (ADR 0016)", () => {
       ];
       return [];
     });
-    const plan = { cuts: { country: true, network: false, device: false, traffic_source: false, ad_type: true, spot_site: false, hour: false, platform: false, browser: false, popunder_geo: false, source_t12: false }, restateDays: 3, hourlyToday: true };
+    const plan = { cuts: { country: true, network: false, device: false, traffic_source: false, ad_type: true, spot_site: false, hour: false, platform: false, browser: false, popunder_geo: false, source_t12: false }, restateDays: 3 };
     const r = await ingestSiteGeo({ db, client, raw, runId: "f1" }, [DATE], "a", plan);
     expect(r.failed).toEqual([]);
     expect(seen).toEqual(["website", "country", "ad_type"]); // network, device and traffic_source are off in this plan
@@ -346,7 +377,7 @@ describe("format cut and the request plan (ADR 0016)", () => {
 });
 
 describe("zones per site, hours and platforms (ADR 0016)", () => {
-  const PLAN = (over: Partial<Record<string, boolean>> = {}) => ({ cuts: { country: true, network: false, device: false, traffic_source: false, ad_type: false, spot_site: true, hour: true, platform: true, browser: false, ...over } as never, restateDays: 3, hourlyToday: true });
+  const PLAN = (over: Partial<Record<string, boolean>> = {}) => ({ cuts: { country: true, network: false, device: false, traffic_source: false, ad_type: false, spot_site: true, hour: true, platform: true, browser: false, ...over } as never, restateDays: 3 });
   it("spot per site: one request per site, zones belong to the filtered site; an account-shaped answer falls back to the one account request", async () => {
     const seen: string[] = [];
     const { client } = fakeAsg((u) => {

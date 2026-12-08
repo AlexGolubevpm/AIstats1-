@@ -1,5 +1,6 @@
 // AdSpyglass ingest. Request plan is built for ADOK's limits and set on /settings/integrations (plan.ts, ADR 0016):
-//  - hourly: ONE account-level request per day in the window (group_by=website) → site totals (country ZZ);
+//  - hourly: ONE account-level request per day in the window (yesterday + today, group_by=website) → site totals
+//    (country ZZ); a day that already has its cuts gets the fresh total's network side spread over them (ADR 0026);
 //  - nightly: zones from the spot cut — per site with platforms_ids[] when the plan says so (the
 //    domain in the spot name is then only a check), otherwise ONE account-level request per day —
 //    and per site the enabled cuts: country (always), network (adnetwork_squashed), device, traffic
@@ -13,7 +14,8 @@
 // Each per-site response is still checked against the site's own hits and rejected when it is
 // larger, so account data is never written into a site (docs/architecture/08-backend.md#asg-limits).
 // Country-level rows for a (date, site) replace its site-total row, never add to it,
-// so a day is never counted twice whichever job ran last.
+// so a day is never counted twice whichever job ran last. A later site total does not bring the
+// ZZ row back: it restates the network side of the stored rows (restateBroker).
 import Decimal from "decimal.js";
 import { reapplyPayouts } from "@/server/services/finance";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -68,6 +70,45 @@ export async function writeGeo(db: PrismaClient, date: string, siteId: string, c
   });
 }
 
+type StoredRow = { pageLoads: number; impsOwn: number; impsNetwork: number; clicks: number; revenueReported: unknown; predictedIncome: unknown };
+const units = (v: unknown) => Math.round(Number(v ?? 0) * 10_000);
+
+/** Stored rows of one cut whose network side changes when the site total is spread over them again; none when the cut already adds up to it. */
+function respread<T extends StoredRow>(rows: T[], total: Measures): { row: T; data: { revenueReported: string; impsNetwork: number } }[] {
+  if (!rows.length) return [];
+  if (rows.reduce((a, r) => a + units(r.revenueReported), 0) === units(total.revenue) && rows.reduce((a, r) => a + r.impsNetwork, 0) === total.impsNetwork) return [];
+  const cells = rows.map((row) => ({ row, m: { pageLoads: row.pageLoads, impsOwn: row.impsOwn, impsNetwork: row.impsNetwork, clicks: row.clicks, revenue: Number(row.revenueReported), predicted: Number(row.predictedIncome ?? 0) } }));
+  return allocateBroker(cells, total)
+    .filter((c) => units(c.m.revenue) !== units(c.row.revenueReported) || c.m.impsNetwork !== c.row.impsNetwork)
+    .map((c) => ({ row: c.row, data: { revenueReported: dec(c.m.revenue), impsNetwork: c.m.impsNetwork } }));
+}
+
+/**
+ * A fresh site total over a day that already has its cuts (ADR 0026). Networks report to AdSpyglass
+ * with a delay, so a finished day keeps growing after the nightly run. The cuts whose network side
+ * is spread from the site total anyway (countries, devices, formats, hours, platforms and browsers)
+ * get it spread again by the weights they were stored with; the site's own figures (loads,
+ * impressions, clicks) stay as the cut reported them. No API calls. Networks, traffic sources and
+ * zones come from ADOK per site as they are and wait for the nightly run.
+ */
+export async function restateBroker(db: PrismaClient, date: string, siteId: string, total: Measures): Promise<number> {
+  const where = { date: d(date), siteId };
+  return db.$transaction(async (tx) => {
+    let n = 0;
+    const put = async <T extends StoredRow>(rows: T[], save: (row: T, data: { revenueReported: string; impsNetwork: number }) => Promise<unknown>) => {
+      for (const x of respread(rows, total)) { await save(x.row, x.data); n++; }
+    };
+    await put(await tx.factRevenueGeo.findMany({ where }), (r, data) => tx.factRevenueGeo.updateMany({ where: { ...where, networkId: r.networkId, countryCode: r.countryCode, device: r.device }, data }));
+    await put(await tx.factRevenueDevice.findMany({ where }), (r, data) => tx.factRevenueDevice.updateMany({ where: { ...where, device: r.device }, data }));
+    await put(await tx.factRevenueFormat.findMany({ where }), (r, data) => tx.factRevenueFormat.updateMany({ where: { ...where, format: r.format }, data }));
+    await put(await tx.factRevenueHour.findMany({ where }), (r, data) => tx.factRevenueHour.updateMany({ where: { ...where, hour: r.hour }, data }));
+    for (const kind of ["PLATFORM", "BROWSER"] as const) {
+      await put(await tx.factRevenueTech.findMany({ where: { ...where, kind } }), (r, data) => tx.factRevenueTech.updateMany({ where: { ...where, kind, name: r.name }, data }));
+    }
+    return n;
+  });
+}
+
 /** Hourly: account-level totals per site. Unknown sites are recorded for /settings/sites. */
 export async function ingestSiteTotals(deps: AsgIngestDeps, dates: string[]): Promise<{ rows: number; unknown: string[] }> {
   const { db, client, raw, runId } = deps;
@@ -84,6 +125,7 @@ export async function ingestSiteTotals(deps: AsgIngestDeps, dates: string[]): Pr
       const site = (t.adsgSiteId && byId.get(t.adsgSiteId)) || byDomain.get(t.domain);
       if (!site) { unknown.add(`${t.adsgSiteId ?? ""}|${t.domain}`); continue; }
       rows += await writeGeo(db, date, site.id, [{ countryCode: "ZZ", m: t.m }], "site", netId);
+      rows += await restateBroker(db, date, site.id, t.m); // a day with its cuts in: the total's network side goes over them
     }
   }
   if (unknown.size) {

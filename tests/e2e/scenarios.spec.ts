@@ -492,6 +492,8 @@ test("integrations: the ADOK request plan shows its cost live, saves, and the ba
   const cuts = page.getByTestId("asg-cuts");
   await expect(cuts).toBeVisible();
   await expect(cuts.locator("input[name='cut:country']")).toBeDisabled(); // countries are the base of the geo pages: always on
+  await expect(page.getByTestId("asg-hourly-note")).toContainText("вчера и сегодня"); // not an option any more: yesterday is re-read every hour (ADR 0026)
+  await expect(cuts.locator("input[name=hourlyToday]")).toHaveCount(0);
   const cost = page.getByTestId("asg-plan-cost");
   const before = await cost.locator(".text-2xl").innerText();
   await cuts.locator("input[name='cut:ad_type']").uncheck();

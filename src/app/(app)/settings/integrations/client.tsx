@@ -227,7 +227,7 @@ export function CutsPlanner({ plan, cuts, sites, budget }: { plan: AsgPlan; cuts
                 {RESTATE_CHOICES.map((d) => <option key={d} value={d}>{d}</option>)}
               </Select>
             </label>
-            <label className="flex items-center gap-2"><input type="checkbox" name="hourlyToday" value="1" checked={draft.hourlyToday} onChange={(e) => setDraft({ ...draft, hourlyToday: e.target.checked })} /> Почасовые итоги — только сегодня <span className="text-xs text-muted">(вчера перечитывает ночной прогон)</span></label>
+            <span className="text-xs text-muted" data-testid="asg-hourly-note">Почасовые итоги — вчера и сегодня: выручка сеток за вчера доходит в AdSpyglass в течение дня</span>
           </li>
         </ul>
         <div className="num rounded-lg border border-border p-3 text-sm" data-testid="asg-plan-cost">
@@ -236,7 +236,7 @@ export function CutsPlanner({ plan, cuts, sites, budget }: { plan: AsgPlan; cuts
           {!unlimited && <div className="mt-1 h-1.5 rounded-full bg-surface-hover"><div className={`h-full rounded-full ${cost.over ? "bg-negative" : "bg-accent"}`} style={{ width: `${pct}%` }} /></div>}
           <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-xs">
             <dt className="text-muted">Ночь: {draft.restateDays} × (2 + {cost.perSite} × {sites})</dt><dd className="text-right">{cost.nightly}</dd>
-            <dt className="text-muted">Почасовые итоги</dt><dd className="text-right">{cost.hourly}</dd>
+            <dt className="text-muted">Почасовые итоги: 24 × 2 дня</dt><dd className="text-right">{cost.hourly}</dd>
             <dt className="text-muted">Запас на повторы и проверки</dt><dd className="text-right">30</dd>
             <dt className="font-medium">Остаётся бэкфиллу</dt><dd className="text-right font-medium">{unlimited ? "без ограничения" : cost.backfill}</dd>
           </dl>

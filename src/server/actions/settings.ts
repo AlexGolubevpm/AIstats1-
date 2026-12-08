@@ -338,12 +338,12 @@ export async function disconnectMetrikaAction(): Promise<ActionResult> {
 
 // ---------- ADOK request plan (ADR 0016) ----------
 
-/** Which per-site cuts the nightly job pulls, how many days it restates, whether the hourly totals re-read yesterday. */
+/** Which per-site cuts the nightly job pulls and how many days it restates. */
 export async function saveAsgPlanAction(_: ActionResult, f: FormData): Promise<ActionResult> {
   await requireSession();
   return guarded(async () => {
     const cuts = Object.fromEntries(CUTS.map((c) => [c.key, c.required || f.get(`cut:${c.key}`) === "1"])) as Record<CutKey, boolean>;
-    const plan = await savePlan(db, normalizePlan({ cuts, restateDays: Number(str(f, "restateDays")), hourlyToday: f.get("hourlyToday") === "1" }));
+    const plan = await savePlan(db, normalizePlan({ cuts, restateDays: Number(str(f, "restateDays")) }));
     const sites = await db.site.count({ where: { status: "ACTIVE", adsgSiteId: { not: null } } });
     const cost = planCost(plan, Math.max(1, sites), (await asgBudget(db, config().asg.dailyBudget)).limit);
     revalidatePath("/settings/integrations");

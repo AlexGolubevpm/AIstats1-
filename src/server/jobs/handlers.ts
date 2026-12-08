@@ -52,12 +52,12 @@ async function asgClient(ctx: JobContext): Promise<{ client: AsgClient; parallel
 
 type IngestOutcome = { status: string; error?: string; skipped?: string };
 
-/** Default windows: the hourly totals look at today (and yesterday when the plan says so); the nightly job at the plan's restate window. */
+/** Default windows: the hourly totals look at yesterday and today (a finished day keeps growing in AdSpyglass, ADR 0026); the nightly job at the plan's restate window. */
 export function windowFor(name: JobName, ctx: JobContext, data: JobData, plan: AsgPlan = DEFAULT_PLAN): { from: string; to: string } {
   const t = todayOf(ctx);
   if (data.from && data.to) return { from: data.from, to: data.to };
   switch (name) {
-    case "asg:totals": return { from: plan.hourlyToday ? t : addDays(t, -1), to: t };
+    case "asg:totals": return { from: addDays(t, -1), to: t };
     case "asg:sites": return { from: addDays(t, -plan.restateDays), to: addDays(t, -1) };
     case "asg:backfill": return defaultWindow(t, data.mode);
     case "asg:buying": return { from: addDays(t, -30), to: addDays(t, -1) }; // the default period of /buying
@@ -191,7 +191,7 @@ async function runBackfill(ctx: JobContext, client: AsgClient, w: { from: string
     const oneDay = async (day: string) => {
       try {
         if (mode === "totals") {
-          rows += (await ingestSiteTotals(deps, [day])).rows; // site totals only; days that already have countries are left alone
+          rows += (await ingestSiteTotals(deps, [day])).rows; // site totals only; a day that already has countries keeps them, its network side follows the total
         } else {
           // core: website + countries, networks, traffic sources per site (money and cost first); full adds the rest and the zones.
           const g = await ingestSiteGeo(deps, [day], st.siteId, mode === "core" ? corePlan(plan) : plan);
@@ -238,7 +238,7 @@ async function runBackfill(ctx: JobContext, client: AsgClient, w: { from: string
   return res;
 }
 
-/** Repeatable schedules (UTC). The ASG hourly job is ONE account-level request per day in its window (today, or yesterday + today by the plan). */
+/** Repeatable schedules (UTC). The ASG hourly job is ONE account-level request per day in its window (yesterday + today). */
 export const SCHEDULES: { name: JobName; pattern: string; queue: "asg" | "main" }[] = [
   { name: "asg:totals", pattern: "5 * * * *", queue: "asg" },
   { name: "asg:sites", pattern: "0 4 * * *", queue: "asg" },
