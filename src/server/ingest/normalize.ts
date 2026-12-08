@@ -70,6 +70,11 @@ export function normalizeFormat(raw: string | null | undefined): FormatCode {
   if (v.includes("outstream")) return "OUTSTREAM";
   if (v.includes("invideo") || v.includes("instream") || v.includes("vast") || v.includes("preroll")) return "INVIDEO";
   if (v.includes("banner") || v.includes("footer") || v.includes("header") || v.includes("sidebar")) return "BANNER";
+  // Zone names with the format as a short tag after the site prefix: "Gayxhub_POP", "JW_POP_hard", "JW_NTV_A", "HS_InPP".
+  const tags = (raw ?? "").toLowerCase().split(/[^a-z]+/);
+  if (tags.includes("pop")) return "POPUNDER";
+  if (tags.includes("ntv")) return "NATIVE";
+  if (tags.includes("inpp")) return "INPAGEPUSH";
   return "OTHER";
 }
 

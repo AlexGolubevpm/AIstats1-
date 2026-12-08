@@ -39,6 +39,24 @@ beforeEach(async () => {
 
 const geoRows = () => db.factRevenueGeo.findMany({ where: { siteId: "a" }, orderBy: { countryCode: "asc" } });
 
+describe("zone formats from name tags (migration 20261208120000)", () => {
+  it("zones stored as OTHER with a _POP / _NTV / _InPP tag get their format, and so do their stored days; real OTHER zones stay", async () => {
+    const { readFileSync } = await import("node:fs");
+    const names = { "Gayxhub_POP": "POPUNDER", "JW_POP_hard": "POPUNDER", "JW_NTV_A": "NATIVE", "HS_InPP": "INPAGEPUSH", "Laptop_widget": "OTHER", "Popcorn": "OTHER" };
+    let id = 700;
+    for (const name of Object.keys(names)) {
+      const z = await db.zone.create({ data: { adsgZoneId: id++, siteId: "a", name, format: "OTHER" } });
+      await db.factRevenueZone.create({ data: { date: new Date(`${DATE}T00:00:00Z`), siteId: "a", zoneId: z.id, format: "OTHER", revenueReported: "1" } });
+    }
+    const sql = readFileSync("prisma/migrations/20261208120000_zone_format_tags/migration.sql", "utf8").replace(/^--.*$/gm, "");
+    for (const stmt of sql.split(";").map((x) => x.trim()).filter(Boolean)) await db.$executeRawUnsafe(stmt);
+    const zones = await db.zone.findMany({ where: { adsgZoneId: { gte: 700 } }, include: { revenue: true } });
+    expect(Object.fromEntries(zones.map((z) => [z.name, z.format]))).toEqual(names);
+    expect(zones.every((z) => z.revenue.every((f) => f.format === z.format))).toBe(true);
+    expect(await db.factRevenueZone.count()).toBe(6); // nothing deleted
+  });
+});
+
 describe("AdSpyglass ingest", () => {
   it("site totals land as country ZZ; unknown sites are recorded", async () => {
     const { client, calls } = fakeAsg(() => [

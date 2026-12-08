@@ -45,6 +45,12 @@ describe("normalizers", () => {
   });
   it("formats", () => {
     expect(normalizeFormat("Popunder")).toBe("POPUNDER");
+    // Zone names that carry the format as a short tag after the site prefix (2026-12-08: 22 zones, $69 a day of popunders, sat in «Прочее»).
+    expect(["Gayxhub_POP", "JW_POP_hard", "AH_POP", "CJ_POP"].map(normalizeFormat)).toEqual(Array(4).fill("POPUNDER"));
+    expect(["JW_NTV_A", "JPmilfs_NTV_B"].map(normalizeFormat)).toEqual(["NATIVE", "NATIVE"]);
+    expect(["HS_InPP", "GX_InPP"].map(normalizeFormat)).toEqual(["INPAGEPUSH", "INPAGEPUSH"]);
+    expect(normalizeFormat("Popcorn_Footer_A")).toBe("POPUNDER"); // as before: a name that starts with «pop»
+    expect(normalizeFormat("Laptop_Footer_A")).toBe("BANNER"); // «pop» inside a word is not a tag
     expect(normalizeFormat("In-Page Push")).toBe("INPAGEPUSH");
     expect(normalizeFormat("Banners_Footer_A")).toBe("BANNER");
     expect(normalizeFormat("VAST preroll")).toBe("INVIDEO");
