@@ -32,6 +32,18 @@ describe("AsgClient", () => {
     expect(err.message).not.toContain("x=1");
   });
 
+  it("a 403 says what the refusal said: ADOK's own error, or the firewall page in front of it (2026-12-08)", async () => {
+    const run = (r: Response) => new AsgClient(opts(fakeFetch([() => r]).fn)).report({ from: "a", to: "a", groupBy: "website" }).catch((e) => e);
+    const own = await run(new Response(JSON.stringify({ error: "Invalid authentication token" }), { status: 403, headers: { "content-type": "application/json" } }));
+    expect(own.kind).toBe("auth");
+    expect(own.message).toBe("AdSpyglass вернул 403: Invalid authentication token");
+    const wall = await run(new Response(`<html><head><title>Attention Required!</title><style>b{color:red}</style></head><body><h1>Sorry, you have been blocked</h1>${"x".repeat(500)}</body></html>`, { status: 403, headers: { server: "cloudflare" } }));
+    expect(wall.message).toMatch(/^AdSpyglass вернул 403 \(отвечает cloudflare, не API\): Attention Required! Sorry, you have been blocked/);
+    expect(wall.message).not.toContain("color:red");
+    expect(wall.message.length).toBeLessThan(260);
+    expect((await run(new Response(null, { status: 401 }))).message).toBe("AdSpyglass вернул 401");
+  });
+
   it("429 is a rate limit; 5xx is retried then fails", async () => {
     expect((await new AsgClient(opts(fakeFetch([json({}, 429)]).fn)).report({ from: "a", to: "a", groupBy: "w" }).catch((e) => e)).kind).toBe("rate_limit");
     const f = fakeFetch([json({}, 502), json({}, 503), json([{ name: "ok" }])]);

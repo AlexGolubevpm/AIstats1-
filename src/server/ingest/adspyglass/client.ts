@@ -19,6 +19,20 @@ export class AsgError extends Error {
   get pausesQueue(): boolean { return this.kind === "auth" || this.kind === "rate_limit" || this.kind === "connection"; }
 }
 
+/**
+ * What a 401/403 said, for the run log: ADOK's own error text tells a dead token from a block, and an
+ * HTML page means a firewall answered instead of the API. Only the response is quoted, never the request.
+ */
+async function refusal(res: Response): Promise<string> {
+  const body = await res.text().catch(() => "");
+  let text = body;
+  try { const j = JSON.parse(body) as { error?: unknown; message?: unknown }; text = String(j.error ?? j.message ?? body); } catch { /* not JSON */ }
+  const html = /<html|<!doctype/i.test(body);
+  text = text.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+  const server = res.headers.get("server");
+  return `${html ? ` (отвечает ${server || "не API"}${server ? ", не API" : ""})` : ""}${text ? `: ${text}` : ""}`;
+}
+
 export interface AsgClientOptions {
   baseUrl: string;
   email: string;
@@ -100,7 +114,7 @@ export class AsgClient {
         const to = (res.headers.get("location") ?? "").split("?")[0];
         throw new AsgError("auth", `AdSpyglass не принял авторизацию (HTTP ${res.status}${to ? ` → ${to}` : ""}). Проверьте ASG_AUTH_EMAIL / ASG_AUTH_TOKEN.`, res.status);
       }
-      if (res.status === 401 || res.status === 403) throw new AsgError("auth", `AdSpyglass вернул ${res.status}`, res.status);
+      if (res.status === 401 || res.status === 403) throw new AsgError("auth", `AdSpyglass вернул ${res.status}${await refusal(res)}`, res.status);
       if (res.status === 429) throw new AsgError("rate_limit", "AdSpyglass ограничил частоту запросов (429)", 429);
       if (res.status >= 500) {
         if (attempt < delays.length) { await this.sleep(delays[attempt]); continue; }
