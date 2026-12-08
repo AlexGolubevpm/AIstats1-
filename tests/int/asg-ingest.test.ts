@@ -8,6 +8,7 @@ import { FILTER_IGNORED_KEY, ingestSiteGeo, ingestSiteTotals, ingestSiteZones, r
 import { LocalRawStore, rawKey } from "@/server/ingest/raw-store";
 import { asgBudget, asgPause, asgRequestsToday, setAsgBudget, takeAsgBudget, withIngestRun } from "@/server/ingest/run";
 import { seedReference } from "@/server/seed/reference";
+import { asgUrl } from "../asg-form";
 import { resetDb, testDb } from "./helpers";
 
 const db = testDb();
@@ -16,8 +17,8 @@ const DATE = "2026-09-22";
 type Handler = (u: URL) => unknown;
 function fakeAsg(handler: Handler) {
   const calls: URL[] = [];
-  const fetchImpl = (async (input: URL | string) => {
-    const u = new URL(String(input));
+  const fetchImpl = (async (input: URL | string, init?: RequestInit) => {
+    const u = asgUrl(input, init);
     calls.push(u);
     const body = handler(u);
     if (body instanceof Response) return body;

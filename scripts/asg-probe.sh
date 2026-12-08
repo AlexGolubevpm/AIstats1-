@@ -66,12 +66,25 @@ probe() {
   fi
   [ "$REQUESTS" -gt 0 ] && sleep "$DELAY"
   REQUESTS=$((REQUESTS + 1))
-  local url="$BASE/report?from=${FROM:-$DATE}&to=$DATE&$query"
-  [ -n "${NO_RANGE:-}" ] && url="$BASE/report?$query"
-  meta=$(curl -gsS -m 60 -o "$file" -w '%{http_code} %{redirect_url}' \
+  # API V2 (V1 answers 403 since 2026-12-08): POST with the filters as form fields; a report that is
+  # not ready in 10 s comes back as a job (202) and is asked for at /v2/report/{id}.
+  local form="from=${FROM:-$DATE}&to=$DATE&$query"
+  [ -n "${NO_RANGE:-}" ] && form="$query"
+  meta=$(curl -gsS -m 60 -o "$file" -w '%{http_code} %{redirect_url}' -X POST \
     -H "X-Asg-Auth-Email: $ASG_AUTH_EMAIL" \
     -H "X-Asg-Auth-Token: $ASG_AUTH_TOKEN" \
-    "$url" 2>"$OUT/.curl-error")
+    --data "$form" \
+    "$BASE/v2/report" 2>"$OUT/.curl-error")
+  local job tries=0
+  while [ "${meta%% *}" = "202" ] && [ "$tries" -lt "${ASG_PROBE_POLLS:-40}" ]; do
+    job=$(jq -r '.id // empty' "$file" 2>/dev/null)
+    [ -n "$job" ] || break
+    tries=$((tries + 1)); sleep 3
+    meta=$(curl -gsS -m 60 -o "$file" -w '%{http_code} %{redirect_url}' \
+      -H "X-Asg-Auth-Email: $ASG_AUTH_EMAIL" \
+      -H "X-Asg-Auth-Token: $ASG_AUTH_TOKEN" \
+      "$BASE/v2/report/$job" 2>"$OUT/.curl-error")
+  done
   # curl errors echo the URL (with site ids); in redacted mode keep only the curl error code.
   if [ -s "$OUT/.curl-error" ]; then
     if [ "$REDACT" = "1" ]; then sed -n 's/^curl: (\([0-9]*\)).*/curl error \1/p' "$OUT/.curl-error" | head -n1 >&2; else cat "$OUT/.curl-error" >&2; fi

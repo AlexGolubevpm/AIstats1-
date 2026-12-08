@@ -1,15 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import { AsgClient, AsgError } from "@/server/ingest/adspyglass/client";
+import { asgUrl } from "../asg-form";
 
 function fakeFetch(responses: (() => Response)[]) {
   const calls: string[] = [];
-  const fn = vi.fn(async (url: URL | string) => {
-    calls.push(String(url));
+  const methods: string[] = [];
+  const fn = vi.fn(async (url: URL | string, init?: RequestInit) => {
+    calls.push(String(asgUrl(url, init))); // the form fields of the POST, read as a query
+    methods.push(init?.method ?? "GET");
     const next = responses.shift();
     if (!next) throw new Error("unexpected request");
     return next();
   });
-  return { fn: fn as unknown as typeof fetch, calls };
+  return { fn: fn as unknown as typeof fetch, calls, methods };
 }
 const json = (body: unknown, status = 200) => () => new Response(JSON.stringify(body), { status });
 const opts = (f: typeof fetch, extra = {}) => ({ baseUrl: "https://api.test/api", email: "e", token: "t", fetchImpl: f, minIntervalMs: 5000, sleep: async () => {}, retryDelaysMs: [1, 1], ...extra });
@@ -19,7 +22,42 @@ describe("AsgClient", () => {
     const f = fakeFetch([json([{ name: "1. a.com", hits: 5 }])]);
     const c = new AsgClient(opts(f.fn));
     expect(await c.report({ from: "2026-09-22", to: "2026-09-22", groupBy: "country", websiteId: 7 })).toEqual([{ name: "1. a.com", hits: 5 }]);
-    expect(f.calls[0]).toBe("https://api.test/api/report?from=2026-09-22&to=2026-09-22&group_by=country&platforms_ids%5B%5D=7"); // ADOK ignores website_id
+    expect(f.calls[0]).toBe("https://api.test/api/v2/report?from=2026-09-22&to=2026-09-22&group_by=country&platforms_ids%5B%5D=7"); // ADOK ignores website_id
+  });
+
+  it("API V2: the report is a POST with the filters as form fields and both auth headers (V1 answers 403 since 2026-12-08)", async () => {
+    const seen: { url: string; init?: RequestInit }[] = [];
+    const fn = (async (url: URL | string, init?: RequestInit) => { seen.push({ url: String(url), init }); return new Response("[]"); }) as unknown as typeof fetch;
+    await new AsgClient(opts(fn)).report({ from: "2026-12-07", to: "2026-12-07", groupBy: "website", extra: { "spots_ids[]": ["1", "2"] } });
+    expect(seen[0].url).toBe("https://api.test/api/v2/report"); // nothing in the query
+    expect(seen[0].init?.method).toBe("POST");
+    expect(String(seen[0].init?.body)).toBe("from=2026-12-07&to=2026-12-07&group_by=website&spots_ids%5B%5D=1&spots_ids%5B%5D=2");
+    expect(seen[0].init?.headers).toMatchObject({ "X-Asg-Auth-Email": "e", "X-Asg-Auth-Token": "t", "Content-Type": "application/x-www-form-urlencoded" });
+  });
+
+  it("a report that is not ready comes back as a job (202): it is polled at /v2/report/{id} until the rows arrive", async () => {
+    const sleeps: number[] = [];
+    let budget = 0;
+    const f = fakeFetch([json({ id: 12345, state: "waiting" }, 202), json({ id: 12345, state: "in_progress" }, 202), json({}, 502), json([{ name: "1. a.com", hits: 5 }])]);
+    const c = new AsgClient(opts(f.fn, { sleep: async (ms: number) => { sleeps.push(ms); }, pollIntervalMs: 3000, takeBudget: async () => { budget++; return true; } }));
+    expect(await c.report({ from: "a", to: "a", groupBy: "website" })).toEqual([{ name: "1. a.com", hits: 5 }]);
+    expect(f.methods).toEqual(["POST", "GET", "GET", "GET"]);
+    expect(f.calls.slice(1)).toEqual(Array(3).fill("https://api.test/api/v2/report/12345")); // a 5xx on a status request is asked again, the report is not started twice
+    expect(sleeps).toEqual([3000, 3000, 3000]);
+    expect([c.requests, budget]).toEqual([1, 1]); // status requests are not reports: neither counted nor taken from the budget
+  });
+
+  it("a job that never finishes, has no id or fails to build stops with a clear error; auth and limits stop the polling like any request", async () => {
+    let t = 0;
+    const stuck = (async () => new Response(JSON.stringify({ id: 7, state: "in_progress" }), { status: 202 })) as unknown as typeof fetch;
+    const late = await new AsgClient(opts(stuck, { now: () => t, sleep: async (ms: number) => { t += ms; }, pollTimeoutMs: 60_000 })).report({ from: "a", to: "a", groupBy: "w" }).catch((e) => e);
+    expect([late.kind, late.message]).toEqual(["server", "Отчёт AdSpyglass №7 не готов за 1 мин"]);
+    const run = (rs: (() => Response)[]) => new AsgClient(opts(fakeFetch(rs).fn)).report({ from: "a", to: "a", groupBy: "w" }).catch((e) => e);
+    expect((await run([json({ state: "waiting" }, 202)])).message).toContain("не вернул номер задания");
+    expect((await run([json({ id: 7 }, 202), () => new Response("report generation error", { status: 422 })]))).toMatchObject({ kind: "bad_request", message: "AdSpyglass вернул 422: report generation error" });
+    expect((await run([json({ id: 7 }, 202), json({}, 429)])).kind).toBe("rate_limit");
+    expect((await run([json({ id: 7 }, 202), () => new Response(null, { status: 302, headers: { location: "https://api.test/users/sign_in" } })])).kind).toBe("auth");
+    expect((await run([json({ id: 7 }, 202), json({}, 500), json({}, 500), json({}, 500), json({}, 500)])).kind).toBe("server");
   });
 
   it("treats a redirect to sign_in as an auth failure that pauses the queue", async () => {

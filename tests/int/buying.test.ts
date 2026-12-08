@@ -15,6 +15,7 @@ import { CHUNK, cachedSlice, checkBuyingFilters, computeSiteSlice, estimateSlice
 import { asgPause } from "@/server/ingest/run";
 import { seedReference } from "@/server/seed/reference";
 import { resetDb, testDb } from "./helpers";
+import { asgUrl } from "../asg-form";
 
 const db = testDb();
 const DATE = "2026-11-20";
@@ -29,8 +30,8 @@ const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_BASE_URL: "ht
  */
 function adok(opts: { spots?: string; countries?: string; fail?: (u: URL) => number | null } = { spots: "spots_ids[]", countries: "countries[]" }) {
   const calls: URL[] = [];
-  const fetchImpl = (async (input: URL | string) => {
-    const u = new URL(String(input)); calls.push(u);
+  const fetchImpl = (async (input: URL | string, init?: RequestInit) => {
+    const u = asgUrl(input, init); calls.push(u);
     const status = opts.fail?.(u);
     if (status) return new Response("oops", { status });
     // the data is of one day: a range that does not hold it is empty

@@ -1,7 +1,7 @@
 // Mapping of ADOK report rows to fact rows. The field mapping lives here in one place:
 // confirm it against real responses (scripts/asg-probe.sh) and adjust only this file.
 import { normalizeDevice, normalizeFormat, parseSpotName, parseWebsiteName, guessPosition, type CountryResolver, type FormatCode } from "@/server/ingest/normalize";
-import type { AsgRow } from "./client";
+import { AsgError, type AsgRow } from "./client";
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : Number(v) || 0);
 
@@ -79,7 +79,16 @@ export function viewRate(r: AsgRow): number {
 }
 
 export interface SiteTotal { adsgSiteId: number | null; domain: string; m: Measures }
+/**
+ * The website cut is where the money of a day comes from. Rows without the fields it is read from
+ * mean the report format changed (API V2, ADR 0027): the run stops and names the fields it got,
+ * instead of writing a day of zero loads or zero revenue over good figures.
+ */
 export function mapWebsiteRows(rows: AsgRow[]): SiteTotal[] {
+  const missing = rows.length ? ["hits", "broker_income"].filter((k) => !rows.some((r) => k in r)) : [];
+  if (missing.length) {
+    throw new AsgError("bad_request", `Отчёт AdSpyglass по сайтам пришёл без ${missing.join(", ")} — формат изменился, данные не записаны. Поля ответа: ${Object.keys(rows[0]).slice(0, 20).join(", ")}`);
+  }
   return rows.map((r) => { const w = parseWebsiteName(String(r.name)); return { adsgSiteId: w.id, domain: w.domain, m: measures(r) }; });
 }
 
