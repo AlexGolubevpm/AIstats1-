@@ -22,11 +22,10 @@ beforeEach(async () => {
 describe("job handlers", () => {
   it("windows", () => {
     const cfg = config({});
-    // Windows follow the plan: by default the hourly totals read today only and the night restates 3 days.
-    expect(windowFor("asg:totals", { db, cfg, raw, today }, {})).toEqual({ from: "2026-09-22", to: "2026-09-22" });
+    // The hourly totals read yesterday and today (a finished day keeps growing in AdSpyglass, ADR 0026); the night restates the plan's days.
+    expect(windowFor("asg:totals", { db, cfg, raw, today }, {})).toEqual({ from: "2026-09-21", to: "2026-09-22" });
     expect(windowFor("asg:sites", { db, cfg, raw, today }, {})).toEqual({ from: "2026-09-19", to: "2026-09-21" });
-    const plan = { cuts: DEFAULT_PLAN.cuts, restateDays: 2, hourlyToday: false };
-    expect(windowFor("asg:totals", { db, cfg, raw, today }, {}, plan)).toEqual({ from: "2026-09-21", to: "2026-09-22" });
+    const plan = { cuts: DEFAULT_PLAN.cuts, restateDays: 2 };
     expect(windowFor("asg:sites", { db, cfg, raw, today }, {}, plan)).toEqual({ from: "2026-09-20", to: "2026-09-21" });
     expect(windowFor("derive", { db, cfg, raw, today }, {})).toEqual({ from: "2026-09-18", to: "2026-09-21" });
     expect(windowFor("metrika", { db, cfg, raw, today }, { from: "2026-09-01", to: "2026-09-02" })).toEqual({ from: "2026-09-01", to: "2026-09-02" });
@@ -103,7 +102,7 @@ describe("job handlers", () => {
 
 describe("asg:backfill", () => {
   // Factory sites s1..s3 have adsgSiteId 1..3; one day = 1 + 8 × 3 = 25 requests (the default plan: eight per-site cuts, zones per site).
-  // The backfill keeps the plan's own reserve: 3 nights × 25 + 24 hourly + 30 margin = 129.
+  // The backfill keeps the plan's own reserve: 3 nights × 25 + 48 hourly + 30 margin = 153.
   const fakeApi = (() => {
     const fetchImpl = (async (u: URL | string) => {
       const url = new URL(String(u)), g = url.searchParams.get("group_by"), site = url.searchParams.get("platforms_ids[]");
@@ -121,7 +120,7 @@ describe("asg:backfill", () => {
     return fetchImpl;
   })();
   const cfg = (budget: number) => config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0", ASG_DAILY_BUDGET: String(budget) });
-  const RESERVE = 3 * 25 + 24 + 30;
+  const RESERVE = 3 * 25 + 48 + 30;
 
   it("ingests the newest pending days that fit the budget minus the reserve, stops, continues next day and finishes with derive", async () => {
     const ctx = { db, cfg: cfg(RESERVE + 25 * 2 + 1), raw, today, fetchImpl: fakeApi };
@@ -255,7 +254,7 @@ describe("asg:backfill — только итоги", () => {
       urls.push(String(u));
       return new Response(JSON.stringify([1, 2, 3].map((i) => ({ name: `${i}. ${["one", "two", "three"][i - 1]}.test`, hits: 500, broker_income: 7 }))));
     }) as typeof fetch;
-    const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0", ASG_DAILY_BUDGET: "200" }); // the plan's reserve on 3 sites is 129
+    const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0", ASG_DAILY_BUDGET: "200" }); // the plan's reserve on 3 sites is 153
     const ctx = { db, cfg, raw, today, fetchImpl };
     // 2026-09-20 already has JP/US rows from the factory; 09-18 and 09-19 are empty.
     const r = await runJob("asg:backfill", ctx, { from: "2026-09-18", to: "2026-09-20", mode: "totals" });
