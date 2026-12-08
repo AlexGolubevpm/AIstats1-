@@ -5,6 +5,7 @@ import { asgPause, asgRequestsToday } from "@/server/ingest/run";
 import { clearData, isDemo } from "@/server/seed/demo";
 import { loadDemo } from "@/server/seed/load-demo";
 import { seedReference } from "@/server/seed/reference";
+import { asgUrl } from "../asg-form";
 import { resetDb, testDb } from "./helpers";
 
 const db = testDb();
@@ -46,8 +47,8 @@ describe("interactive AdSpyglass checks", () => {
     await seedReference(db);
     const s = await db.site.create({ data: { domain: "a.test", title: "A", adsgSiteId: 5, metrikaId: "77" } });
     const urls: string[] = [];
-    const fetchImpl = (async (u: URL | string) => {
-      urls.push(String(u));
+    const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
+      urls.push(String(asgUrl(u, init)));
       if (String(u).includes("adok") || String(u).includes("/report")) return new Response(JSON.stringify([{ name: "2026-09-27", hits: 1234, broker_income: 2 }]));
       return new Response(JSON.stringify({ data: [{ dimensions: [{ name: "2026-09-27" }, { name: "Japan", iso_name: "JP" }, { name: "Desktop", id: "desktop" }], metrics: [321, 400, 900, 0.3, 2.2] }] }));
     }) as typeof fetch;

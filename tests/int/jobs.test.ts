@@ -8,6 +8,7 @@ import { DEFAULT_PLAN } from "@/server/ingest/adspyglass/plan";
 import { runJob, windowFor } from "@/server/jobs/handlers";
 import { LocalRawStore } from "@/server/ingest/raw-store";
 import { pauseAsg } from "@/server/ingest/run";
+import { asgUrl } from "../asg-form";
 import { resetDb, testDb } from "./helpers";
 
 const db = testDb();
@@ -76,7 +77,7 @@ describe("job handlers", () => {
   it("a week-long skip of the per-site cuts shows as partial, never as ok", async () => {
     const { FILTER_IGNORED_KEY } = await import("@/server/ingest/adspyglass/ingest");
     await db.appSetting.create({ data: { key: FILTER_IGNORED_KEY, value: "AdSpyglass игнорирует website_id (test)" } });
-    const fetchImpl = (async (u: URL | string) => new Response(JSON.stringify(new URL(String(u)).searchParams.get("group_by") === "spot" ? [] : []))) as typeof fetch;
+    const fetchImpl = (async () => new Response("[]")) as typeof fetch;
     const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0" });
     const r = await runJob("asg:sites", { db, cfg, raw, today, fetchImpl }, {});
     expect(r.status).toBe("partial");
@@ -104,8 +105,8 @@ describe("asg:backfill", () => {
   // Factory sites s1..s3 have adsgSiteId 1..3; one day = 1 + 8 × 3 = 25 requests (the default plan: eight per-site cuts, zones per site).
   // The backfill keeps the plan's own reserve: 3 nights × 25 + 48 hourly + 30 margin = 153.
   const fakeApi = (() => {
-    const fetchImpl = (async (u: URL | string) => {
-      const url = new URL(String(u)), g = url.searchParams.get("group_by"), site = url.searchParams.get("platforms_ids[]");
+    const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
+      const url = asgUrl(u, init), g = url.searchParams.get("group_by"), site = url.searchParams.get("platforms_ids[]");
       if (g === "website") return new Response(JSON.stringify([1, 2, 3].map((i) => ({ name: `${i}. ${["one", "two", "three"][i - 1]}.test`, hits: 1000, broker_income: 10, predicted_income: 10 }))));
       if (g === "country") return new Response(JSON.stringify([{ name: "Japan", iso: "JP", hits: 1000, broker_income: 10, predicted_income: 10 }]));
       if (g === "adnetwork_squashed") return new Response(JSON.stringify([{ name: "AdPulsar", hits: 1000, broker_income: 10 }]));
@@ -171,7 +172,7 @@ describe("asg:backfill", () => {
 
   it("core: website + countries, networks, traffic sources per site and the cost; then derive, then stage 2 with the remaining cuts over the same window in the same job", async () => {
     const groups: string[] = [];
-    const fetchImpl = (async (u: URL | string) => { groups.push(new URL(String(u)).searchParams.get("group_by") ?? ""); return fakeApi(u); }) as typeof fetch;
+    const fetchImpl = (async (u: URL | string, init?: RequestInit) => { groups.push(asgUrl(u, init).searchParams.get("group_by") ?? ""); return fakeApi(u, init); }) as typeof fetch;
     const ctx = { db, cfg: cfg(1_000_000), raw, today, fetchImpl };
     const { readBackfill, requestsPerDay } = await import("@/server/jobs/backfill");
     expect(requestsPerDay(3, "core")).toBe(1 + 3 * 3);
@@ -198,7 +199,7 @@ describe("asg:backfill", () => {
     await setAsgSpeed(db, "max");
     expect(await asgSpeed(db, 5000)).toEqual({ preset: "max", intervalMs: 250, parallel: 8 });
     let active = 0, peak = 0;
-    const slow = (async (u: URL | string) => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); active--; return fakeApi(u); }) as typeof fetch;
+    const slow = (async (u: URL | string, init?: RequestInit) => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); active--; return fakeApi(u, init); }) as typeof fetch;
     const fast = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0", ASG_DAILY_BUDGET: "0" });
     // max starts requests 250 ms apart: patched to 0 here so the test stays fast.
     const { SPEEDS } = await import("@/server/ingest/run");
@@ -250,8 +251,8 @@ describe("asg:backfill", () => {
 describe("asg:backfill — только итоги", () => {
   it("one website request per day writes ZZ site totals, leaves days with a country cut alone, and ends with derive", async () => {
     const urls: string[] = [];
-    const fetchImpl = (async (u: URL | string) => {
-      urls.push(String(u));
+    const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
+      urls.push(String(asgUrl(u, init)));
       return new Response(JSON.stringify([1, 2, 3].map((i) => ({ name: `${i}. ${["one", "two", "three"][i - 1]}.test`, hits: 500, broker_income: 7 }))));
     }) as typeof fetch;
     const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0", ASG_DAILY_BUDGET: "200" }); // the plan's reserve on 3 sites is 153

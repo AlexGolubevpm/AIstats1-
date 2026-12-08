@@ -12,8 +12,17 @@ from urllib.parse import urlparse, parse_qs
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
-        with open(sys.argv[2], "a") as log: log.write(self.path + "\n")
-        q = parse_qs(urlparse(self.path).query)
+        # API V2: a report that was not ready is asked for by its job id.
+        if self.path == "/v2/report/77" and self.headers.get("X-Asg-Auth-Token") == "tok-SECRET":
+            return self.reply(200, [{"name": "2026-09-22", "hits": 5}])
+        return self.reply(404, {"error": "Not Found"})
+    def do_POST(self):
+        # API V2: the report is started with a POST, its filters are form fields.
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        if urlparse(self.path).path != "/v2/report":
+            return self.reply(404, {"error": "Not Found"})
+        with open(sys.argv[2], "a") as log: log.write(self.path + "?" + body + "\n")
+        q = parse_qs(body)
         if self.headers.get("X-Asg-Auth-Token") != "tok-SECRET":
             # Real ADOK answers bad credentials with a redirect to its login page.
             self.send_response(302); self.send_header("Location", "https://example.test/login?next=%2Fapi"); self.end_headers()
@@ -28,7 +37,7 @@ class H(BaseHTTPRequestHandler):
                 return self.reply(200, [{"name": "Japan", "hits": 5, "broker_income": 55.5}])
             return self.reply(200, [{"name": "Japan", "hits": 20, "broker_income": 55.5}])
         if g == "date":
-            return self.reply(200, [{"name": "2026-09-22", "hits": 5}])
+            return self.reply(202, {"id": 77, "state": "in_progress"})  # not ready in 10 s: a job to poll
         if g == "broker":
             return self.reply(200, [{"name": "AdPulsar", "hits": 3, "broker_income": 123.45}])
         return self.reply(400, {"error": "Unknown group_by"})

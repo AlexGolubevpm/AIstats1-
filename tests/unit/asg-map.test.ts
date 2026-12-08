@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { allocateBroker, apportion, mapCountryRows, measures, type Measures } from "@/server/ingest/adspyglass/map";
+import { allocateBroker, apportion, mapCountryRows, mapWebsiteRows, measures, type Measures } from "@/server/ingest/adspyglass/map";
 import { CountryResolver } from "@/server/ingest/normalize";
 
 const resolver = () => new CountryResolver([{ code: "JP", nameEn: "Japan" }, { code: "US", nameEn: "United States" }, { code: "XK", nameEn: "Kosovo" }], []);
+
+describe("mapWebsiteRows", () => {
+  it("site totals by id and domain; rows without the money or the loads stop the run and name the fields that came (API V2, ADR 0027)", () => {
+    expect(mapWebsiteRows([{ name: "101. alpha.test", hits: 10, broker_income: 1.5 }, { name: "102. beta.test", hits: 0 }]).map((t) => [t.adsgSiteId, t.domain, t.m.pageLoads, t.m.revenue]))
+      .toEqual([[101, "alpha.test", 10, 1.5], [102, "beta.test", 0, 0]]);
+    expect(mapWebsiteRows([])).toEqual([]);
+    const renamed = [{ name: "101. alpha.test", impressions: 9, clicks: 1, income: 1.5 }];
+    expect(() => mapWebsiteRows(renamed)).toThrow("без hits, broker_income — формат изменился, данные не записаны. Поля ответа: name, impressions, clicks, income");
+    expect(() => mapWebsiteRows([{ name: "101. alpha.test", hits: 10, income: 1.5 }])).toThrow("без broker_income");
+  });
+});
 
 describe("mapCountryRows", () => {
   it("prefers the iso field, falls back to the name, sums duplicates", () => {
