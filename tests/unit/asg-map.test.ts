@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocateBroker, apportion, mapCountryRows, mapWebsiteRows, measures, type Measures } from "@/server/ingest/adspyglass/map";
+import { BY_LOADS, BY_STORED, allocateBroker, allocateFormats, apportion, mapCountryRows, mapWebsiteRows, measures, type Measures } from "@/server/ingest/adspyglass/map";
 import { CountryResolver } from "@/server/ingest/normalize";
 
 const resolver = () => new CountryResolver([{ code: "JP", nameEn: "Japan" }, { code: "US", nameEn: "United States" }, { code: "XK", nameEn: "Kosovo" }], []);
@@ -77,6 +77,20 @@ describe("network side of per-site cuts", () => {
     const sum = allocateBroker([1, 1, 1].map((p) => ({ m: m({ predicted: p }) })), m({ revenue: 0.01 })).reduce((a, c) => a + c.m.revenue, 0);
     expect(sum).toBeCloseTo(0.01, 10); // 4-decimal units add up exactly
     expect(allocateBroker(cells, undefined).map((c) => c.m.revenue)).toEqual([0, 0]); // ADOK has no total for the site
+  });
+  it("without predicted_income (ADOK dropped it on 2026-12-07): devices, hours and platforms go by loads, formats by the cut's own money", () => {
+    // Banners have ten times the impressions of popunders and a tenth of the money: impressions as weights put the revenue on the banner.
+    const site = m({ revenue: 38, impsNetwork: 400 });
+    const fmts = [{ k: "POPUNDER", m: m({ pageLoads: 56, impsOwn: 34, impsNetwork: 34, revenue: 34.5 }) }, { k: "BANNER", m: m({ pageLoads: 360, impsOwn: 312, impsNetwork: 303, revenue: 2.9 }) }];
+    expect(allocateBroker(fmts, site).map((c) => [c.k, c.m.revenue])).toEqual([["POPUNDER", 3.7341], ["BANNER", 34.2659]]); // the old order: wrong
+    expect(allocateFormats(fmts, site).map((c) => [c.k, c.m.revenue, c.m.impsNetwork])).toEqual([["POPUNDER", 35.0535, 40], ["BANNER", 2.9465, 360]]); // the cut's own split, scaled to the site total
+    // A format cut that is not the site's (its money is far from the site total) is not trusted: back to the order without it.
+    expect(allocateFormats(fmts, m({ revenue: 5, impsNetwork: 0 })).map((c) => c.m.revenue)).toEqual([0.4913, 4.5087]);
+    const devs = [{ k: "MOBILE", m: m({ pageLoads: 900, impsOwn: 100, revenue: 0.2 }) }, { k: "DESKTOP", m: m({ pageLoads: 100, impsOwn: 300, revenue: 0.1 }) }];
+    expect(allocateBroker(devs, m({ revenue: 10 }), BY_LOADS).map((c) => c.m.revenue)).toEqual([9, 1]);
+    expect(allocateBroker(devs.map((c) => ({ ...c, m: { ...c.m, predicted: c.k === "MOBILE" ? 1 : 3 } })), m({ revenue: 10 }), BY_LOADS).map((c) => c.m.revenue)).toEqual([2.5, 7.5]); // older days still carry the estimate
+    // A stored cut is scaled to a new total: the split it was written with stays.
+    expect(allocateBroker(devs.map((c) => ({ ...c, m: { ...c.m, revenue: c.k === "MOBILE" ? 6 : 2, impsNetwork: c.k === "MOBILE" ? 30 : 10 } })), m({ revenue: 12, impsNetwork: 80 }), BY_STORED).map((c) => [c.m.revenue, c.m.impsNetwork])).toEqual([[9, 60], [3, 20]]);
   });
   it("measures carries predicted_income", () => {
     expect(measures({ predicted_income: 1.25 } as never).predicted).toBe(1.25);

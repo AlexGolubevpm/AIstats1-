@@ -17,6 +17,7 @@
 // so a day is never counted twice whichever job ran last. A later site total does not bring the
 // ZZ row back: it restates the network side of the stored rows (restateBroker).
 import Decimal from "decimal.js";
+import { addDays } from "@/lib/period";
 import { reapplyPayouts } from "@/server/services/finance";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { matchPlacement } from "@/server/domain/inventory";
@@ -24,7 +25,7 @@ import { matchZonesToPlacements } from "@/server/services/inventory";
 import { CountryResolver } from "@/server/ingest/normalize";
 import { rawKey, type RawStore } from "@/server/ingest/raw-store";
 import { AsgClient, AsgError } from "./client";
-import { allocateBroker, mapCountryRows, mapDeviceRows, mapFormatRows, mapHourRows, mapNetworkRows, mapSpotRows, mapTechRows, mapTrafficSourceRows, mapWebsiteRows, optionalFields,
+import { BY_LOADS, BY_STORED, allocateBroker, allocateFormats, mapCountryRows, mapDeviceRows, mapFormatRows, mapHourRows, mapNetworkRows, mapSpotRows, mapTechRows, mapTrafficSourceRows, mapWebsiteRows, optionalFields,
   type DeviceCell, type FormatCell, type GeoCell, type HourCell, type Measures, type NetworkCell, type TechCell, type TrafficSourceCell } from "./map";
 import { DEFAULT_PLAN, type AsgPlan } from "./plan";
 import { T12, T12_TIERS, countryValues, popunderScoped, readBuyingFilters, spotValues, t12Revenue, t12Scoped } from "./filters";
@@ -78,7 +79,7 @@ function respread<T extends StoredRow>(rows: T[], total: Measures): { row: T; da
   if (!rows.length) return [];
   if (rows.reduce((a, r) => a + units(r.revenueReported), 0) === units(total.revenue) && rows.reduce((a, r) => a + r.impsNetwork, 0) === total.impsNetwork) return [];
   const cells = rows.map((row) => ({ row, m: { pageLoads: row.pageLoads, impsOwn: row.impsOwn, impsNetwork: row.impsNetwork, clicks: row.clicks, revenue: Number(row.revenueReported), predicted: Number(row.predictedIncome ?? 0) } }));
-  return allocateBroker(cells, total)
+  return allocateBroker(cells, total, BY_STORED) // the split the cut was written with, scaled to the new total
     .filter((c) => units(c.m.revenue) !== units(c.row.revenueReported) || c.m.impsNetwork !== c.row.impsNetwork)
     .map((c) => ({ row: c.row, data: { revenueReported: dec(c.m.revenue), impsNetwork: c.m.impsNetwork } }));
 }
@@ -87,7 +88,7 @@ function respread<T extends StoredRow>(rows: T[], total: Measures): { row: T; da
  * A fresh site total over a day that already has its cuts (ADR 0026). Networks report to AdSpyglass
  * with a delay, so a finished day keeps growing after the nightly run. The cuts whose network side
  * is spread from the site total anyway (countries, devices, formats, hours, platforms and browsers)
- * get it spread again by the weights they were stored with; the site's own figures (loads,
+ * keep the split they were stored with, scaled to the new total; the site's own figures (loads,
  * impressions, clicks) stay as the cut reported them. No API calls. Networks, traffic sources and
  * zones come from ADOK per site as they are and wait for the nightly run.
  */
@@ -207,7 +208,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
         }
         if (on.device) {
           const devBody = await client.report({ from: date, to: date, groupBy: "device", websiteId: s.adsgSiteId! });
-          const devs = allocateBroker(mapDeviceRows(devBody), siteTotal.get(s.adsgSiteId!));
+          const devs = allocateBroker(mapDeviceRows(devBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(devs.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `device/${s.adsgSiteId}`, date, runId), devBody);
             rows += await writeDevices(db, date, s.id, devs);
@@ -223,9 +224,9 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           } else failed.push(`${s.domain} ${date}: источники трафика не по сайту — пропущены`);
         }
         if (on.ad_type) {
-          // The format cut: like countries and devices, ADOK scopes only the site's own fields, so the network side is spread over the formats.
+          // The format cut: its network side is the site's own, so the formats keep their split, scaled to the site total (ADR 0028).
           const fmtBody = await client.report({ from: date, to: date, groupBy: "ad_type", websiteId: s.adsgSiteId! });
-          const fmts = allocateBroker(mapFormatRows(fmtBody), siteTotal.get(s.adsgSiteId!));
+          const fmts = allocateFormats(mapFormatRows(fmtBody), siteTotal.get(s.adsgSiteId!));
           if (scopedToSite(fmts.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `ad_type/${s.adsgSiteId}`, date, runId), fmtBody);
             rows += await writeFormats(db, date, s.id, fmts);
@@ -263,7 +264,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
         }
         if (on.hour) {
           const hourBody = await client.report({ from: date, to: date, groupBy: "hour", websiteId: s.adsgSiteId! });
-          const hours = allocateBroker(mapHourRows(hourBody), siteTotal.get(s.adsgSiteId!));
+          const hours = allocateBroker(mapHourRows(hourBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(hours.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `hour/${s.adsgSiteId}`, date, runId), hourBody);
             rows += await writeHours(db, date, s.id, hours);
@@ -273,7 +274,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           if (!(kind === "PLATFORM" ? on.platform : on.browser)) continue;
           const groupBy = kind === "PLATFORM" ? "platform" : "browser";
           const techBody = await client.report({ from: date, to: date, groupBy, websiteId: s.adsgSiteId! });
-          const tech = allocateBroker(mapTechRows(techBody), siteTotal.get(s.adsgSiteId!));
+          const tech = allocateBroker(mapTechRows(techBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(tech.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `${groupBy}/${s.adsgSiteId}`, date, runId), techBody);
             rows += await writeTech(db, date, s.id, kind, tech);
@@ -518,10 +519,11 @@ export async function siteTotalsFromRaw(raw: RawStore, date: string): Promise<Ma
 }
 
 /**
- * Rewrites country and device rows from stored raw responses — no API calls. Used after an
- * alias was mapped and to re-apply the network revenue split to days ingested before it.
- * A day without a stored website response has no site total to split by: its cells are
- * written as the cut reported them (the behaviour before the split existed).
+ * Rewrites the rows of the cuts spread from the site total from stored raw responses — no API calls.
+ * Used after an alias was mapped (countries, devices) and to re-apply a changed split to days already
+ * ingested (ADR 0005, ADR 0028). A day without a stored website response has no site total to split
+ * by: its countries and devices are written as the cut reported them (the behaviour before the
+ * split existed), the other cuts are left as they are.
  */
 export async function reprocessGeoFromRaw(db: PrismaClient, raw: RawStore, keys: RawCutKey[]): Promise<number> {
   const resolver = await loadResolver(db);
@@ -531,26 +533,30 @@ export async function reprocessGeoFromRaw(db: PrismaClient, raw: RawStore, keys:
   for (const k of keys) {
     if (!totals.has(k.date)) totals.set(k.date, await siteTotalsFromRaw(raw, k.date));
     const day = totals.get(k.date);
-    const split = <T extends { m: Measures }>(cells: T[]) => (day ? allocateBroker(cells, day.get(k.adsgSiteId)) : cells);
+    const total = day?.get(k.adsgSiteId);
     const body = (await raw.get(k.key)) as never;
-    rows += k.cut === "country"
-      ? await writeGeo(db, k.date, k.siteId, split(mapCountryRows(body, resolver)), "country", netId)
-      : await writeDevices(db, k.date, k.siteId, split(mapDeviceRows(body)));
+    if (k.cut === "country") rows += await writeGeo(db, k.date, k.siteId, day ? allocateBroker(mapCountryRows(body, resolver), total) : mapCountryRows(body, resolver), "country", netId);
+    else if (k.cut === "device") rows += await writeDevices(db, k.date, k.siteId, day ? allocateBroker(mapDeviceRows(body), total, BY_LOADS) : mapDeviceRows(body));
+    else if (!day) continue;
+    else if (k.cut === "ad_type") rows += await writeFormats(db, k.date, k.siteId, allocateFormats(mapFormatRows(body), total));
+    else if (k.cut === "hour") rows += await writeHours(db, k.date, k.siteId, allocateBroker(mapHourRows(body), total, BY_LOADS));
+    else rows += await writeTech(db, k.date, k.siteId, k.cut === "platform" ? "PLATFORM" : "BROWSER", allocateBroker(mapTechRows(body), total, BY_LOADS));
   }
   await reapplyPayouts(db, [...new Set(keys.map((k) => k.date))]);
   return rows;
 }
 
-export interface RawCutKey { key: string; date: string; siteId: string; adsgSiteId: number; cut: "country" | "device" }
+export type RawCut = "country" | "device" | "ad_type" | "hour" | "platform" | "browser";
+export interface RawCutKey { key: string; date: string; siteId: string; adsgSiteId: number; cut: RawCut }
 
 /**
- * Latest stored country response per site × day in a window (runs are ordered by cuid, so the
- * lexicographically last key of a day is the latest run).
+ * Latest stored response per cut × site × day in a window (runs are ordered by cuid, so the
+ * lexicographically last key of a day is the latest run). Countries and devices unless asked otherwise.
  */
-export async function rawGeoKeys(db: PrismaClient, raw: RawStore, from: string, to: string): Promise<RawCutKey[]> {
+export async function rawGeoKeys(db: PrismaClient, raw: RawStore, from: string, to: string, cuts: RawCut[] = ["country", "device"]): Promise<RawCutKey[]> {
   const sites = new Map((await db.site.findMany({ where: { adsgSiteId: { not: null } } })).map((s) => [String(s.adsgSiteId), s.id]));
   const latest = new Map<string, RawCutKey>();
-  for (const cut of ["country", "device"] as const) {
+  for (const cut of cuts) {
     for (const key of await raw.list(`raw/adspyglass/${cut}/`)) {
       const m = new RegExp(`^raw/adspyglass/${cut}/(\\d+)/(\\d{4}-\\d{2}-\\d{2})/`).exec(key);
       if (!m || m[2] < from || m[2] > to || !sites.has(m[1])) continue;
@@ -558,4 +564,21 @@ export async function rawGeoKeys(db: PrismaClient, raw: RawStore, from: string, 
     }
   }
   return [...latest.values()];
+}
+
+/** ADOK sent no predicted_income from this day on (ADR 0028). */
+export const NO_PREDICTED_SINCE = "2026-12-07";
+const NO_PREDICTED_DONE = "asg_no_predicted_reprocessed";
+
+/**
+ * One-off, at the worker's start: the days ingested between ADOK dropping predicted_income and the
+ * fix had their formats, devices, hours and platforms spread by impressions (popunder money landed
+ * on banners). They are written again from the stored responses, without API calls. Runs once.
+ */
+export async function reprocessNoPredicted(db: PrismaClient, raw: RawStore, today: string): Promise<number | null> {
+  if (await db.appSetting.findUnique({ where: { key: NO_PREDICTED_DONE } })) return null;
+  const keys = await rawGeoKeys(db, raw, NO_PREDICTED_SINCE, addDays(today, -1), ["device", "ad_type", "hour", "platform", "browser"]);
+  const rows = await reprocessGeoFromRaw(db, raw, keys);
+  await db.appSetting.create({ data: { key: NO_PREDICTED_DONE, value: `${today}: ${rows}` } });
+  return rows;
 }
