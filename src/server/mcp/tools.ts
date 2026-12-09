@@ -10,6 +10,7 @@ import { taskBoard } from "@/server/queries/tasks";
 import { TASK_STATUSES } from "@/server/domain/tasks";
 import { parseHorizon, parseLookback } from "@/lib/forecast";
 import { bundlesTable, devicesTable, formatsTable, geoTable, networksTable, sitesTable, zonesTable } from "@/server/queries/reports";
+import { rawStoreFromEnv, type RawStore } from "@/server/ingest/raw-store";
 import { guardSql, MAX_ROWS } from "./sql-guard";
 
 export class ToolError extends Error {}
@@ -172,3 +173,38 @@ export async function getTasks(a: { status?: string; assignee?: string; site?: s
   })));
 }
 
+
+/** AdSpyglass cuts as they are stored in the raw store: account-level ones and one folder per site. */
+export const RAW_CUTS = ["website", "spot", "country", "network", "device", "traffic_source", "ad_type", "hour", "platform", "browser", "popunder_geo", "source_t12"] as const;
+export type RawCut = (typeof RAW_CUTS)[number];
+const RAW_MAX_ROWS = 300;
+
+/**
+ * A stored AdSpyglass response as ADOK sent it (the latest run of the day, or an earlier one): the
+ * field names and the first rows. For checking the field mapping when the figures look wrong —
+ * the facts in the views are derived from these rows (ADR 0005: the network side is spread by
+ * predicted_income). Read only; the store holds responses, never requests or credentials.
+ */
+export async function getAsgRaw(a: { cut: RawCut; date: string; site?: string; run?: number; limit?: number }, raw: RawStore = rawStoreFromEnv()) {
+  if (!RAW_CUTS.includes(a.cut)) throw new ToolError(`cut: один из ${RAW_CUTS.join(", ")}`);
+  if (!ISO.test(a.date ?? "")) throw new ToolError("date: YYYY-MM-DD");
+  let folder: string = a.cut;
+  if (a.site) {
+    const s = await appDb.site.findFirst({ where: { OR: [{ domain: a.site.toLowerCase() }, { id: a.site }] } });
+    if (!s) throw new ToolError(`Сайт не найден: ${a.site}`);
+    if (s.adsgSiteId == null) throw new ToolError(`У сайта ${s.domain} нет ID AdSpyglass`);
+    folder = `${a.cut}/${s.adsgSiteId}`;
+  } else if (a.cut !== "website" && a.cut !== "spot") throw new ToolError(`Разрез ${a.cut} хранится по сайтам: укажите site`);
+  const keys = await raw.list(`raw/adspyglass/${folder}/${a.date}/`);
+  if (!keys.length) throw new ToolError(`Сырого ответа нет: ${folder} за ${a.date} (хранится 90 дней, у старых дней — только последний прогон)`);
+  // keys are ordered by run id (cuid), so the last is the latest run; run = 1 is the earliest stored
+  const key = a.run ? keys[Math.min(keys.length, Math.max(1, Math.floor(a.run))) - 1] : keys.at(-1)!;
+  const body = await raw.get(key);
+  const rows = Array.isArray(body) ? (body as Record<string, unknown>[]) : [];
+  const limit = Math.min(RAW_MAX_ROWS, Math.max(1, Math.floor(a.limit ?? 50)));
+  return {
+    key, runs: keys.length, run: keys.indexOf(key) + 1, total_rows: rows.length,
+    fields: [...new Set(rows.flatMap((r) => (r && typeof r === "object" ? Object.keys(r) : [])))],
+    rows: Array.isArray(body) ? rows.slice(0, limit) : body, truncated: rows.length > limit,
+  };
+}
