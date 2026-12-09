@@ -5,6 +5,7 @@ import { db } from "@/server/db";
 import { JOB_NAMES, SCHEDULES, configuredSources, runJob, type JobData, type JobName } from "@/server/jobs/handlers";
 import { queue, redis } from "@/server/jobs/queue";
 import { rawStoreFromEnv } from "@/server/ingest/raw-store";
+import { reprocessNoPredicted } from "@/server/ingest/adspyglass/ingest";
 import { seedReference } from "@/server/seed/reference";
 import { evaluateAlerts } from "@/server/domain/alerts/rules";
 import { revshareCosts } from "@/server/services/costs";
@@ -31,6 +32,11 @@ try {
   const hyp = await generateHypotheses(db, today); // proposals from the rules and the alerts (ADR 0013)
   log("startup catch-up", { deals, costs, alerts: alerts.active, zones, hypotheses: hyp });
 } catch (e) { log("startup catch-up failed", { error: (e as Error).message }); }
+// One-off (ADR 0028): days ingested after ADOK dropped predicted_income get their formats, devices, hours and platforms from the stored responses.
+try {
+  const fixed = await reprocessNoPredicted(db, raw, new Date().toISOString().slice(0, 10));
+  if (fixed != null) log("cuts respread without predicted_income", { rows: fixed });
+} catch (e) { log("respread without predicted_income failed", { error: (e as Error).message }); }
 for (const s of SCHEDULES) {
   await queue(s.queue).upsertJobScheduler(s.name, { pattern: s.pattern, tz: "UTC" }, { name: s.name, data: {} });
 }

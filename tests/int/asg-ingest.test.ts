@@ -103,7 +103,7 @@ describe("AdSpyglass ingest", () => {
 
     website = [{ name: "101. alpha.test", hits: 1000, impressions: 900, broker_hits: 880, broker_income: 12, predicted_income: 11 }];
     const r = await ingestSiteTotals({ ...deps, runId: "s2" }, [DATE]);
-    expect(await geo()).toEqual([["JP", 700, 9, 587], ["US", 300, 3, 293]]); // the site's own figures stay, the network side follows the total; no ZZ row
+    expect(await geo()).toEqual([["JP", 700, 9, 586], ["US", 300, 3, 294]]); // the site's own figures stay, the stored split is scaled to the total; no ZZ row
     expect(r.rows).toBe(10); // 2 countries, 2 devices, 2 formats, 2 hours, 2 platforms
     const sum = async (rows: Promise<{ revenueReported: unknown; impsNetwork: number }[]>) => { const x = await rows; return [x.reduce((a, y) => a + Number(y.revenueReported), 0), x.reduce((a, y) => a + y.impsNetwork, 0)]; };
     expect((await db.factRevenueDevice.findMany({ orderBy: { device: "asc" } })).map((x) => [x.device, Number(x.revenueReported), x.impsNetwork])).toEqual([["DESKTOP", 6, 440], ["MOBILE", 6, 440]]);
@@ -115,7 +115,43 @@ describe("AdSpyglass ingest", () => {
 
     // The same total again writes nothing.
     expect((await ingestSiteTotals({ ...deps, runId: "s3" }, [DATE])).rows).toBe(0);
-    expect(await geo()).toEqual([["JP", 700, 9, 587], ["US", 300, 3, 293]]);
+    expect(await geo()).toEqual([["JP", 700, 9, 586], ["US", 300, 3, 294]]);
+  });
+
+  it("without predicted_income (ADOK dropped it on 2026-12-07): formats keep their own money, devices, hours and platforms go by loads; days ingested before the fix are rewritten from raw once", async () => {
+    const { reprocessNoPredicted, rawGeoKeys: keysOf } = await import("@/server/ingest/adspyglass/ingest");
+    const DAY = "2026-12-08";
+    // Real shapes of 2026-12-08: no predicted_income anywhere; banners have ten times the impressions of popunders and a tenth of the money.
+    const website = [{ name: "101. alpha.test", hits: 1000, impressions: 400, broker_hits: 380, broker_income: 38 }];
+    const country = [{ name: "India", iso: "IN", hits: 600, impressions: 300, broker_income: 80 }, { name: "United States", iso: "US", hits: 400, impressions: 100, broker_income: 50 }];
+    const ad_type = [{ name: "Popunder", hits: 56, impressions: 34, broker_hits: 34, broker_income: 34.5 }, { name: "Banner", hits: 360, impressions: 312, broker_hits: 303, broker_income: 2.9 }];
+    const device = [{ name: "Mobile", hits: 900, impressions: 100, broker_income: 0.2 }, { name: "Desktop", hits: 100, impressions: 300, broker_income: 0.1 }];
+    const hour = [{ name: "3", hits: 250, impressions: 300 }, { name: "15", hits: 750, impressions: 100 }];
+    const platform = [{ name: "Android", hits: 800, impressions: 100 }, { name: "Windows", hits: 200, impressions: 300 }];
+    const { client } = fakeAsg((u) => ({ website, country, device, ad_type, hour, platform } as Record<string, unknown>)[u.searchParams.get("group_by")!] ?? []);
+    const state = async () => ({
+      formats: (await db.factRevenueFormat.findMany({ orderBy: { revenueReported: "desc" } })).map((x) => [x.format, Number(x.revenueReported)]),
+      devices: (await db.factRevenueDevice.findMany({ orderBy: { revenueReported: "desc" } })).map((x) => [x.device, Number(x.revenueReported)]),
+      hours: (await db.factRevenueHour.findMany({ orderBy: { hour: "asc" } })).map((x) => [x.hour, Number(x.revenueReported)]),
+      tech: (await db.factRevenueTech.findMany({ orderBy: { revenueReported: "desc" } })).map((x) => [x.name, Number(x.revenueReported)]),
+    });
+    const right = { formats: [["POPUNDER", 35.0535], ["BANNER", 2.9465]], devices: [["MOBILE", 34.2], ["DESKTOP", 3.8]], hours: [[3, 9.5], [15, 28.5]], tech: [["Android", 30.4], ["Windows", 7.6]] };
+
+    expect((await ingestSiteGeo({ db, client, raw, runId: "np1" }, [DAY], "a")).failed).toEqual([]);
+    expect(await state()).toEqual(right);
+    expect((await geoRows()).map((x) => [x.countryCode, Number(x.revenueReported)])).toEqual([["IN", 28.5], ["US", 9.5]]); // countries: by impressions, the cut's own money is not the site's
+
+    // The days ingested before the fix: the same rows spread by impressions (popunder money on the banner). Rewritten from raw once, no requests.
+    await db.factRevenueFormat.updateMany({ where: { format: "POPUNDER" }, data: { revenueReported: "3.7341" } });
+    await db.factRevenueFormat.updateMany({ where: { format: "BANNER" }, data: { revenueReported: "34.2659" } });
+    await db.factRevenueDevice.updateMany({ where: { device: "MOBILE" }, data: { revenueReported: "9.5" } });
+    await db.factRevenueDevice.updateMany({ where: { device: "DESKTOP" }, data: { revenueReported: "28.5" } });
+    const before = (await keysOf(db, raw, DAY, DAY, ["ad_type"])).length;
+    expect(before).toBe(1);
+    expect(await reprocessNoPredicted(db, raw, "2026-12-09")).toBe(8); // 2 formats, 2 devices, 2 hours, 2 platforms
+    expect(await state()).toEqual(right);
+    expect(await reprocessNoPredicted(db, raw, "2026-12-09")).toBeNull(); // once
+    expect((await geoRows()).map((x) => x.countryCode)).toEqual(["IN", "US"]); // countries are not touched by the one-off
   });
 
   it("an empty country response keeps the site total as ZZ instead of wiping the day", async () => {

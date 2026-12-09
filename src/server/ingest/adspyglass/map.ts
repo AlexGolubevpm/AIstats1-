@@ -55,21 +55,46 @@ export function apportion(total: number, weights: number[]): number[] {
   return parts;
 }
 
+/** What a cell's share of the site total is measured by; the first key that any cell has is used. */
+export type WeightKey = "revenue" | "predicted" | "impsOwn" | "pageLoads";
+/** Countries: ADOK's own estimate while it was sent (until 2026-12-06), then impressions, then loads. */
+export const BY_ESTIMATE: WeightKey[] = ["predicted", "impsOwn", "pageLoads"];
+/** Devices, hours, platforms, browsers: without the estimate loads follow the money far closer than impressions do (ADR 0028). */
+export const BY_LOADS: WeightKey[] = ["predicted", "pageLoads", "impsOwn"];
+/** A cut whose own network side is the site's (formats), and rows already stored: the split they carry is kept and scaled to the total. */
+export const BY_STORED: WeightKey[] = ["revenue", "predicted", "impsOwn", "pageLoads"];
+
 /**
  * Per-site country and device cuts: ADOK scopes the site's own fields (hits, impressions,
- * clicks, predicted_income) to the site, but not the ad network side — broker_income is
- * inflated up to 100x in the country cut and mostly missing in the device cut. The site total
- * (website cut) is authoritative: its broker revenue and network impressions are spread over
- * the cells by their own revenue estimate (then impressions, then loads), summing exactly.
+ * clicks) to the site, but not the ad network side — broker_income is inflated up to 100x in the
+ * country cut and mostly missing in the device cut. The site total (website cut) is
+ * authoritative: its broker revenue and network impressions are spread over the cells by the
+ * weights in `by`, summing exactly. ADOK's revenue estimate (predicted_income) was the weight
+ * until ADOK stopped sending it on 2026-12-07 (ADR 0028). With the cells' own revenue as the
+ * weight their own network impressions weigh the impressions too.
  * Without a site total the network side is zero: ADOK reported nothing for the site that day.
  */
-export function allocateBroker<T extends { m: Measures }>(cells: T[], site: Measures | undefined): T[] {
-  const pick = (k: "predicted" | "impsOwn" | "pageLoads") => cells.map((c) => c.m[k]);
+export function allocateBroker<T extends { m: Measures }>(cells: T[], site: Measures | undefined, by: WeightKey[] = BY_ESTIMATE): T[] {
+  const pick = (k: WeightKey | "impsNetwork") => cells.map((c) => c.m[k]);
   const anyOf = (xs: number[]) => xs.some((x) => x > 0);
-  const weights = anyOf(pick("predicted")) ? pick("predicted") : anyOf(pick("impsOwn")) ? pick("impsOwn") : pick("pageLoads");
+  const key = by.find((k) => anyOf(pick(k)));
+  const weights = key ? pick(key) : pick("pageLoads");
   const rev = apportion(Math.round((site?.revenue ?? 0) * 10_000), weights);
-  const imps = apportion(site?.impsNetwork ?? 0, anyOf(pick("impsOwn")) ? pick("impsOwn") : weights);
+  const impsBy = key === "revenue" && anyOf(pick("impsNetwork")) ? pick("impsNetwork") : anyOf(pick("impsOwn")) ? pick("impsOwn") : weights;
+  const imps = apportion(site?.impsNetwork ?? 0, impsBy);
   return cells.map((c, i) => ({ ...c, m: { ...c.m, revenue: rev[i] / 10_000, impsNetwork: imps[i] } }));
+}
+
+/**
+ * The format cut (ad_type) is the one per-site cut whose network side is the site's own: its
+ * broker_income adds up to the site total (2026-12-06, ten sites: 1.00). So the formats keep their
+ * own split, scaled to the total. A cut that does not add up within 10% is not the site's — the
+ * filter was ignored — and is spread like the other cuts.
+ */
+export function allocateFormats<T extends { m: Measures }>(cells: T[], site: Measures | undefined): T[] {
+  const own = cells.reduce((a, c) => a + c.m.revenue, 0);
+  const scoped = site != null && Math.abs(own - site.revenue) <= site.revenue * 0.1 + 0.05;
+  return allocateBroker(cells, site, scoped ? BY_STORED : BY_ESTIMATE);
 }
 
 /** banner_view_rate may come as a fraction or a percentage. */
