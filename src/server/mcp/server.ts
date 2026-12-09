@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { MCP_VIEWS, SqlRejected } from "./sql-guard";
-import { getAlerts, getDeals, getForecast, getHypotheses, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, ToolError } from "./tools";
+import { getAlerts, getAsgRaw, getDeals, getForecast, getHypotheses, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, RAW_CUTS, ToolError } from "./tools";
 
 export const INSTRUCTIONS = `TubeStat — маржа по сети тьюб-сайтов. Только чтение. Все деньги в USD.
 Правила анализа:
@@ -94,5 +94,10 @@ export async function createMcpServer(): Promise<McpServer> {
     inputSchema: { status: z.enum(["PROPOSED", "TESTING", "ACCEPTED", "DONE", "REJECTED", "EXPIRED"]).optional(), bundle: z.string().optional().describe("слаг бандла"), site: z.string().optional().describe("домен"),
       scope: z.enum(["bundle", "site", "geo", "zone", "network", "format", "deal", "source", "system"]).optional() }, annotations: ro,
   }, wrap("get_hypotheses", getHypotheses));
+  server.registerTool("get_asg_raw", {
+    description: "Сырой ответ AdSpyglass, как его прислал ADOK (последний прогон дня): имена полей и первые строки. Для проверки маппинга, когда цифры в отчётах выглядят неверно. Разрезы website и spot — по аккаунту (site не нужен; spot по сайту — с site); остальные хранятся по сайтам. run — номер прогона за день (1 — самый ранний из сохранённых).",
+    inputSchema: { cut: z.enum(RAW_CUTS), date, site: z.string().optional().describe("домен"), run: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(300).optional().describe("строк, по умолчанию 50") },
+    annotations: ro,
+  }, wrap("get_asg_raw", (a: Parameters<typeof getAsgRaw>[0]) => getAsgRaw(a)));
   return server;
 }

@@ -65,6 +65,32 @@ describe("MCP tools", () => {
   });
 });
 
+describe("get_asg_raw", () => {
+  it("returns the latest stored response of a cut with its field names; per-site cuts by the site's ADOK id; an earlier run on request", async () => {
+    const { mkdtempSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { LocalRawStore, rawKey } = await import("@/server/ingest/raw-store");
+    const { getAsgRaw } = await import("@/server/mcp/tools");
+    const raw = new LocalRawStore(mkdtempSync(path.join(tmpdir(), "raw-")));
+    const site = await db.site.findFirstOrThrow({ where: { adsgSiteId: { not: null } } });
+    await raw.put(rawKey("adspyglass", "website", "2026-12-08", "run1"), [{ name: "1. one.test", hits: 5, broker_income: 1 }]);
+    await raw.put(rawKey("adspyglass", "website", "2026-12-08", "run2"), [{ name: "1. one.test", hits: 9, broker_income: 2, income: 3 }, { name: "2. two.test", hits: 1 }]);
+    await raw.put(rawKey("adspyglass", `ad_type/${site.adsgSiteId}`, "2026-12-08", "run2"), [{ name: "Popunder", predicted_income: 0.4 }]);
+
+    const latest = await getAsgRaw({ cut: "website", date: "2026-12-08", limit: 1 }, raw);
+    expect(latest).toMatchObject({ runs: 2, run: 2, total_rows: 2, truncated: true, fields: ["name", "hits", "broker_income", "income"], rows: [{ name: "1. one.test", hits: 9, broker_income: 2, income: 3 }] });
+    expect((await getAsgRaw({ cut: "website", date: "2026-12-08", run: 1 }, raw)).rows).toEqual([{ name: "1. one.test", hits: 5, broker_income: 1 }]);
+    expect((await getAsgRaw({ cut: "ad_type", date: "2026-12-08", site: site.domain }, raw)).rows).toEqual([{ name: "Popunder", predicted_income: 0.4 }]);
+
+    await expect(getAsgRaw({ cut: "ad_type", date: "2026-12-08" }, raw)).rejects.toThrow("укажите site");
+    await expect(getAsgRaw({ cut: "website", date: "2026-12-01" }, raw)).rejects.toThrow("Сырого ответа нет");
+    await expect(getAsgRaw({ cut: "country", date: "2026-12-08", site: "nope.test" }, raw)).rejects.toThrow("Сайт не найден");
+    await expect(getAsgRaw({ cut: "../secrets" as never, date: "2026-12-08" }, raw)).rejects.toThrow("cut:");
+    await expect(getAsgRaw({ cut: "website", date: "2026-12-08/../.." }, raw)).rejects.toThrow("date:");
+  });
+});
+
 describe("MCP route", () => {
   const rpc = (body: unknown, token?: string) => POST(new Request("http://t/api/mcp", {
     method: "POST", body: JSON.stringify(body),
@@ -82,7 +108,7 @@ describe("MCP route", () => {
     expect(init.status).toBe(200);
     expect((await init.json()).result.instructions).toContain("rev_per_1k_loads");
     const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, token)).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["get_alerts", "get_deals", "get_forecast", "get_hypotheses", "get_network_matrix", "get_pnl", "get_tasks", "get_zones", "query"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["get_alerts", "get_asg_raw", "get_deals", "get_forecast", "get_hypotheses", "get_network_matrix", "get_pnl", "get_tasks", "get_zones", "query"]);
     expect(list.result.tools.find((t: { name: string }) => t.name === "query").description).toContain("v_site_geo_daily(");
     const call = await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "query", arguments: { sql: 'SELECT * FROM "Site"' } } }, token)).json();
     expect(call.result.isError).toBe(true);
