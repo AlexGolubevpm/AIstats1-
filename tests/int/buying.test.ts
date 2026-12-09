@@ -264,7 +264,8 @@ describe("«Окупаемость закупки» (ADR 0023)", () => {
         await db.factRevenueGeo.createMany({ data: t5.map((countryCode) => ({ date: new Date(`${DATE}T00:00:00Z`), siteId: "hs", networkId: net, countryCode, device: "UNKNOWN" as const, pageLoads: 10 })) });
         const a = adok(both);
         const d = await computeSiteSlice(db, cfg, key, a.fetchImpl);
-        const parts = a.calls.filter((u) => isTier(u, t5[0]) || isTier(u, t5[CHUNK])).map((u) => u.searchParams.getAll("countries[]").length);
+        // The tier's requests, whichever countries fell into which part: the order the countries come in is the database's, not the alphabet's.
+        const parts = a.calls.filter((u) => t5.some((cc) => isTier(u, cc))).map((u) => u.searchParams.getAll("countries[]").length).sort((x, y) => y - x);
         expect(parts).toEqual([CHUNK, 5]);
         expect(d.tiers.find((t) => t.tier === 5)).toMatchObject({ sourcesExact: true, sources: [expect.objectContaining({ slug: "doni", loads: 10 * (CHUNK + 5) })] });
       });
