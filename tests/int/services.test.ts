@@ -64,6 +64,55 @@ describe("ADOK traffic sources as cost (revshare)", () => {
     expect(back.map((c) => [c.origin, c.countryCode, Number(c.cost)])).toEqual([["ASG", "ZZ", 6]]);
   });
 
+  it("actual spend loaded for a day prices the days around it: loads × the price of the nearest loaded day, per site and source (2026-12-10: $317 assumed, $415 paid)", async () => {
+    await db.factCost.deleteMany();
+    await db.costSource.upsert({ where: { slug: "tubetraffic" }, update: { asgName: "Tubetraffic", revShare: 1 }, create: { slug: "tubetraffic", title: "TubeTraffic", asgName: "Tubetraffic", revShare: 1, confirmed: true } });
+    const day = (i: number) => new Date(Date.UTC(2026, 11, i));
+    const iso = (i: number) => `2026-12-${String(i).padStart(2, "0")}`;
+    // s1: five days of bought traffic that earned $10 per 1000 loads; s2 buys from the same source and has no actual figures.
+    await db.factTrafficSource.createMany({ data: [[6, 1000], [7, 1200], [8, 1000], [9, 2000], [10, 1500]].flatMap(([i, loads]) => [
+      { date: day(i), siteId: "s1", sourceSlug: "tubetraffic", pageLoads: loads, revenueReported: String(loads / 100) },
+      { date: day(i), siteId: "s2", sourceSlug: "tubetraffic", pageLoads: 500, revenueReported: "5" },
+    ]) });
+    await revshareCosts(db, iso(6), iso(10));
+    const costs = async (siteId: string) => (await db.factCost.findMany({ where: { siteId, sourceSlug: "tubetraffic" }, orderBy: [{ date: "asc" }, { countryCode: "asc" }] }))
+      .map((c) => [c.date.getUTCDate(), c.countryCode, c.origin, c.rateModel, Number(c.cost)]);
+    expect((await costs("s1")).map((c) => c[4])).toEqual([10, 12, 10, 20, 15]); // the assumption: all the traffic earned
+
+    // The cabinet says the 8th cost $14 for the whole site: «ZZ», an empty cell or «all» in the country column mean the site, not an unknown country.
+    const one = await applyCostImport(db, `date,domain,country,source,uniques,cost\n${iso(8)},one.test,ZZ,tubetraffic,70,14\n`, "tt-8.csv");
+    expect(await costs("s1")).toEqual([[6, "ZZ", "ASG", "CPM", 14], [7, "ZZ", "ASG", "CPM", 16.8], [8, "ZZ", "IMPORT", "FLAT", 14], [9, "ZZ", "ASG", "CPM", 28], [10, "ZZ", "ASG", "CPM", 21]]);
+    expect(Number((await db.factCost.findFirstOrThrow({ where: { siteId: "s1", date: day(9) } })).rate)).toBe(14); // $ per 1000 loads, from the 8th
+    expect((await costs("s2")).map((c) => [c[3], c[4]])).toEqual(Array(5).fill(["REVSHARE", 5])); // no actual figures for the site: the assumption stays
+    expect(await db.unresolvedAlias.count({ where: { source: "csv" } })).toBe(0);
+
+    // A second loaded day at another price: each day takes the nearest loaded one (a tie goes to the earlier).
+    await applyCostImport(db, `date;domain;country;source;uniques;cost\n${iso(10)};one.test;;tubetraffic;90;30\n`, "tt-10.csv");
+    expect((await costs("s1")).map((c) => [c[0], c[2], c[4]])).toEqual([[6, "ASG", 14], [7, "ASG", 16.8], [8, "IMPORT", 14], [9, "ASG", 28], [10, "IMPORT", 30]]);
+    await db.factTrafficSource.create({ data: { date: day(11), siteId: "s1", sourceSlug: "tubetraffic", pageLoads: 1000, revenueReported: "10" } });
+    await revshareCosts(db, iso(11), iso(11));
+    expect((await costs("s1")).at(-1)).toEqual([11, "ZZ", "ASG", "CPM", 20]); // 1000 loads × $30 / 1500 loads of the 10th
+
+    // Reverting the first file: the days before go back to the price of what is still loaded.
+    await revertCostImport(db, one.batchId);
+    expect((await costs("s1")).map((c) => [c[0], c[2], c[4]])).toEqual([[6, "ASG", 20], [7, "ASG", 24], [8, "ASG", 20], [9, "ASG", 40], [10, "IMPORT", 30], [11, "ASG", 20]]);
+  });
+
+  it("a loaded day prices only the month around it; without loads on the loaded day the assumption stays", async () => {
+    await db.factCost.deleteMany();
+    await db.costSource.upsert({ where: { slug: "tubetraffic" }, update: { asgName: "Tubetraffic", revShare: 1 }, create: { slug: "tubetraffic", title: "TubeTraffic", asgName: "Tubetraffic", revShare: 1, confirmed: true } });
+    await db.factTrafficSource.createMany({ data: [
+      { date: new Date(Date.UTC(2026, 9, 1)), siteId: "s1", sourceSlug: "tubetraffic", pageLoads: 1000, revenueReported: "10" },
+      { date: new Date(Date.UTC(2026, 11, 1)), siteId: "s1", sourceSlug: "tubetraffic", pageLoads: 1000, revenueReported: "10" },
+      { date: new Date(Date.UTC(2026, 11, 2)), siteId: "s1", sourceSlug: "tubetraffic", pageLoads: 1000, revenueReported: "10" },
+    ] });
+    await applyCostImport(db, "date,domain,country,source,uniques,cost\n2026-12-01,one.test,ZZ,tubetraffic,70,25\n2026-12-03,one.test,ZZ,tubetraffic,70,99\n", "tt.csv");
+    await revshareCosts(db, "2026-10-01", "2026-12-03");
+    const rows = (await db.factCost.findMany({ where: { siteId: "s1", sourceSlug: "tubetraffic" }, orderBy: { date: "asc" } })).map((c) => [c.date.toISOString().slice(0, 10), c.rateModel, Number(c.cost)]);
+    // 1 Oct is two months away: the assumption. 2 Dec is next to both loaded days, but the 3rd has no loads to price by: the 1st it is.
+    expect(rows).toEqual([["2026-10-01", "REVSHARE", 10], ["2026-12-01", "FLAT", 25], ["2026-12-02", "CPM", 25], ["2026-12-03", "FLAT", 99]]);
+  });
+
   it("validates the share", async () => {
     await expect(setSourceShare(db, "tubecrown", "120")).rejects.toBeInstanceOf(RuleError);
     await expect(setSourceShare(db, "tubecrown", "abc")).rejects.toBeInstanceOf(RuleError);

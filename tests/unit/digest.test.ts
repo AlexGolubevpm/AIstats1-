@@ -66,6 +66,21 @@ describe("digest text", () => {
     expect(buildDigest(base())[0]).not.toContain("<a "); // no public address — no links
   });
 
+  it("the cost block says where a figure comes from: «≈» priced by the nearest day with actual spend, «*» an assumption, nothing for the loaded spend (ADR 0029)", () => {
+    const text = digestPlain(buildDigest(base({ costs: [{ title: "TubeTraffic / ixxx", cost: 414.2, basis: "priced" }, { title: "TubeCrown", cost: 19.6, basis: "assumed" }, { title: "Buy direct", cost: 30, basis: "actual" }] }), { appUrl: "https://stat.test" }));
+    const at = text.split("\n").indexOf("🚦 Расход на трафик");
+    expect(text.split("\n").slice(at, at + 5)).toEqual([
+      "🚦 Расход на трафик",
+      "TubeTraffic / ixxx    ≈$414  89%",
+      "Buy direct              $30   6%",
+      "TubeCrown              $20*   4%",
+      "≈ по цене ближайшего дня с фактическим расходом · * факта нет: взята выручка трафика источника, это не оплата",
+    ]);
+    // Nothing to explain when every figure is what was paid (or the basis is not given, as in older callers).
+    expect(digestPlain(buildDigest(base(), { appUrl: "https://stat.test" }))).not.toContain("≈ по цене");
+    expect(digestPlain(buildDigest(base({ costs: [{ title: "TubeCrown", cost: 820, basis: "actual" }] }), { appUrl: "https://stat.test" }))).not.toContain("факта нет");
+  });
+
   it("no «…и ещё N»: all bundles are listed; tables stay within the phone width; long names are shortened; names are escaped", () => {
     const many = Array.from({ length: 9 }, (_, i) => ({ name: `B<${i}> & a very long bundle name`, revenue: 1000 - i * 10, margin: 500, prevRevenue: 1000 }));
     const [msg] = buildDigest(base({ bundles: many, bundlesOverlap: true }));

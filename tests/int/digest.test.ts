@@ -56,7 +56,7 @@ describe("digest numbers", () => {
     expect(d.bundles.map((b) => [b.name, b.revenue, b.margin, b.prevRevenue]).sort()).toEqual([["Hentai", 43, 9, 43], ["JAV", 40, 6, 42]]);
     expect(d.bundlesOverlap).toBe(true); // s2 is in both: 40 + 43 > 63
     expect(d.sites.map((s) => [s.name, s.revenue, s.pageLoads]).sort()).toEqual([["one.test", 20, 20_000], ["three.test", 23, 20_000], ["two.test", 20, 20_000]]);
-    expect(d.costs).toEqual([{ title: (await db.costSource.findUniqueOrThrow({ where: { slug: "tubecrown" } })).title, cost: 51 }]);
+    expect(d.costs).toEqual([{ title: (await db.costSource.findUniqueOrThrow({ where: { slug: "tubecrown" } })).title, cost: 51, basis: "actual" }]);
     expect(d.incomplete).toBe(true); // no derive run yet
     const text = digestPlain(buildDigest(d, { appUrl: cfg.appUrl }));
     expect(text).toContain("💰 Выручка $63  ▼ 3% к 20.09\n💸 Расход $51\n📈 Маржа $12");

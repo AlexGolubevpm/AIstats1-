@@ -73,7 +73,7 @@ export function ImportCosts() {
   };
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm text-muted">CSV <code className="font-mono text-xs">date, domain, country, source, uniques, cost</code>. Импортированное всегда перекрывает расчётное по ставкам.</p>
+      <p className="text-sm text-muted">CSV <code className="font-mono text-xs">date, domain, country, source, uniques, cost</code>. Импортированное всегда перекрывает расчётное. Расход по сайту целиком (кабинет источника трафика) — страна <code className="font-mono text-xs">ZZ</code> или пусто; загруженный день задаёт цену за загрузку соседним дням этого сайта и источника.</p>
       <input type="file" accept=".csv,text/csv" onChange={(e) => load(e.target.files?.[0])} className="text-sm file:mr-3 file:h-8 file:rounded-md file:border file:border-border file:bg-surface file:px-3 file:text-sm" />
       {preview && (
         <div className="rounded-lg border border-border bg-surface-2 p-4 text-sm">

@@ -39,31 +39,68 @@ export async function recalcCosts(db: PrismaClient, from: string, to: string, si
   return rows.length;
 }
 
+/** How far from a day with actual spend its price is still used for the days around it. */
+export const ACTUAL_PRICE_DAYS = 30;
+const DAY_MS = 86_400_000;
+const shift = (iso: string, days: number) => new Date(new Date(`${iso}T00:00:00Z`).getTime() + days * DAY_MS).toISOString().slice(0, 10);
+
 /**
- * ADOK traffic sources: cost = revenue the source's traffic earned × its revShare, per site and
- * day, country ZZ (ADOK has no source × country cut). Recomputed for a window; imported rows win.
+ * ADOK traffic sources as cost, per site and day, country ZZ (ADOK has no source × country cut).
+ * Recomputed for a window; imported rows win. ADR 0029:
+ *  - a day with imported spend is that spend;
+ *  - a day near one (same site and source, within ACTUAL_PRICE_DAYS) is the source's loads × the
+ *    price per load of the nearest imported day — what the source really charged, `rateModel = CPM`,
+ *    `rate` = $ per 1000 loads; a tie in distance goes to the earlier day;
+ *  - a site and source with no imported spend nearby stays the assumption: the revenue the
+ *    source's traffic earned × its revShare (`REVSHARE`). It is not what was paid.
  */
 export async function revshareCosts(db: PrismaClient, from: string, to: string, siteId?: string): Promise<number> {
-  const where = { date: { gte: d(from), lte: d(to) }, ...(siteId ? { siteId } : {}) };
+  const site = siteId ? { siteId } : {};
+  const where = { date: { gte: d(from), lte: d(to) }, ...site };
+  const around = { date: { gte: d(shift(from, -ACTUAL_PRICE_DAYS)), lte: d(shift(to, ACTUAL_PRICE_DAYS)) }, ...site };
   const [facts, sources, imported] = await Promise.all([
     db.factTrafficSource.findMany({ where }),
     db.costSource.findMany(),
-    db.factCost.findMany({ where: { ...where, origin: "IMPORT" }, select: { date: true, siteId: true, countryCode: true, sourceSlug: true } }),
+    db.factCost.findMany({ where: { ...around, origin: "IMPORT" }, select: { date: true, siteId: true, sourceSlug: true, cost: true } }),
   ]);
   const share = new Map(sources.map((s) => [s.slug, new Decimal(s.revShare.toString())]));
-  // An import for (day, site, source) in any country replaces the revshare figure: the invoice knows better than the share.
-  const skip = new Set(imported.map((c) => `${isoOf(c.date)}|${c.siteId}|${c.sourceSlug}`));
-  const rows = facts.flatMap((f) => {
+  // An import for (day, site, source) in any country replaces the computed figure: the invoice knows better.
+  const paid = new Map<string, Decimal>();
+  for (const c of imported) { const k = `${isoOf(c.date)}|${c.siteId}|${c.sourceSlug}`; paid.set(k, (paid.get(k) ?? new Decimal(0)).add(c.cost.toString())); }
+  // The price per load of every imported day that has the source's loads to divide by.
+  const loaded = paid.size ? await db.factTrafficSource.findMany({ where: { ...around, sourceSlug: { in: [...new Set(imported.map((c) => c.sourceSlug))] } }, select: { date: true, siteId: true, sourceSlug: true, pageLoads: true } }) : [];
+  const prices = new Map<string, { at: number; price: Decimal }[]>();
+  for (const f of loaded) {
+    const cost = paid.get(`${isoOf(f.date)}|${f.siteId}|${f.sourceSlug}`);
+    if (!cost || f.pageLoads <= 0) continue;
+    const k = `${f.siteId}|${f.sourceSlug}`;
+    prices.set(k, [...(prices.get(k) ?? []), { at: f.date.getTime(), price: cost.div(f.pageLoads) }]);
+  }
+  const nearest = (k: string, at: number) => (prices.get(k) ?? [])
+    .filter((p) => Math.abs(p.at - at) <= ACTUAL_PRICE_DAYS * DAY_MS)
+    .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at) || a.at - b.at)[0];
+  type Row = { date: Date; siteId: string; countryCode: string; sourceSlug: string; uniquesBought: number; origin: "ASG"; rateModel: "CPM" | "REVSHARE"; rate: string; cost: string };
+  const rows = facts.flatMap((f): Row[] => {
+    if (paid.has(`${isoOf(f.date)}|${f.siteId}|${f.sourceSlug}`)) return [];
+    const base = { date: f.date, siteId: f.siteId, countryCode: "ZZ", sourceSlug: f.sourceSlug, uniquesBought: f.pageLoads, origin: "ASG" as const };
+    const actual = nearest(`${f.siteId}|${f.sourceSlug}`, f.date.getTime());
+    if (actual) return [{ ...base, rateModel: "CPM", rate: actual.price.mul(1000).toDecimalPlaces(5).toString(), cost: actual.price.mul(f.pageLoads).toDecimalPlaces(4).toString() }];
     const k = share.get(f.sourceSlug) ?? new Decimal(0);
-    if (k.lte(0) || skip.has(`${isoOf(f.date)}|${f.siteId}|${f.sourceSlug}`)) return [];
-    return [{ date: f.date, siteId: f.siteId, countryCode: "ZZ", sourceSlug: f.sourceSlug, uniquesBought: f.pageLoads,
-      rateModel: "REVSHARE" as const, rate: k.toString(), cost: new Decimal(f.revenueReported.toString()).mul(k).toDecimalPlaces(4).toString(), origin: "ASG" as const }];
+    if (k.lte(0)) return [];
+    return [{ ...base, rateModel: "REVSHARE", rate: k.toString(), cost: new Decimal(f.revenueReported.toString()).mul(k).toDecimalPlaces(4).toString() }];
   });
   await db.$transaction(async (tx) => {
     await tx.factCost.deleteMany({ where: { ...where, origin: "ASG" } });
     if (rows.length) await tx.factCost.createMany({ data: rows });
   });
   return rows.length;
+}
+
+/** After actual spend was loaded or removed: the days around it are priced again. */
+async function repriceAround(db: PrismaClient, dates: string[]): Promise<void> {
+  if (!dates.length) return;
+  const ds = [...dates].sort();
+  await revshareCosts(db, shift(ds[0], -ACTUAL_PRICE_DAYS), shift(ds[ds.length - 1], ACTUAL_PRICE_DAYS));
 }
 
 export interface ImportPreview {
@@ -83,7 +120,9 @@ async function prepareImport(db: PrismaClient, csv: string) {
     const site = byDomain.get(r.domain);
     if (!site) { unknownDomains.add(r.domain); continue; }
     if (!srcSet.has(r.source)) { unknownSources.add(r.source); continue; }
-    good.push({ date: r.date, siteId: site.id, countryCode: resolver.resolve(r.country, "csv"), sourceSlug: r.source, uniques: r.uniques, cost: new Decimal(r.cost) });
+    // Spend known for the site as a whole (a traffic exchange's cabinet): an empty cell, «ZZ», «all» or «*» — not an unknown country.
+    const countryCode = /^(|zz|all|\*)$/i.test(r.country.trim()) ? "ZZ" : resolver.resolve(r.country, "csv");
+    good.push({ date: r.date, siteId: site.id, countryCode, sourceSlug: r.source, uniques: r.uniques, cost: new Decimal(r.cost) });
   }
   return { parsed, good, unknownDomains, unknownSources, unknownCountries: [...resolver.unresolved.values()].map((u) => u.raw) };
 }
@@ -116,6 +155,7 @@ export async function applyCostImport(db: PrismaClient, csv: string, fileName: s
       await tx.factCost.upsert({ where: { date_siteId_countryCode_sourceSlug: key }, create: { ...key, ...data }, update: data });
     }
   });
+  await repriceAround(db, p.good.map((g) => g.date)); // the loaded days price their neighbours, and the figure they replace goes
   return { batchId: batch.id, rows: p.good.length };
 }
 
@@ -127,6 +167,6 @@ export async function revertCostImport(db: PrismaClient, batchId: string): Promi
   if (rows.length) {
     const ds = rows.map((r) => isoOf(r.date)).sort();
     await recalcCosts(db, ds[0], ds[ds.length - 1]);
-    await revshareCosts(db, ds[0], ds[ds.length - 1]); // the import had replaced the revshare figure for those days
+    await repriceAround(db, ds); // the import had replaced the computed figure for those days and priced the ones around them
   }
 }
