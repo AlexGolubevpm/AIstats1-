@@ -83,7 +83,14 @@ describe("get_asg_raw", () => {
     expect((await getAsgRaw({ cut: "website", date: "2026-12-08", run: 1 }, raw)).rows).toEqual([{ name: "1. one.test", hits: 5, broker_income: 1 }]);
     expect((await getAsgRaw({ cut: "ad_type", date: "2026-12-08", site: site.domain }, raw)).rows).toEqual([{ name: "Popunder", predicted_income: 0.4 }]);
 
-    await expect(getAsgRaw({ cut: "ad_type", date: "2026-12-08" }, raw)).rejects.toThrow("укажите site");
+    // Without a site a per-site cut is read from the account-level copy (asg:account), when there is one.
+    await expect(getAsgRaw({ cut: "ad_type", date: "2026-12-08" }, raw)).rejects.toThrow("по аккаунту не хранится");
+    await raw.put(rawKey("adspyglass", "account/traffic_source", "2026-12-08", "run3"), [{ name: "Tubetraffic", broker_income: 360 }]);
+    await raw.put(rawKey("adspyglass", "account/adnetwork_squashed", "2026-12-08", "run3"), [{ name: "ExoClick", broker_income: 50 }]);
+    await raw.put(rawKey("adspyglass", "account/date", "2026-12-08", "run3"), [{ name: "2026-12-08", broker_income: 436.47 }]);
+    expect((await getAsgRaw({ cut: "traffic_source", date: "2026-12-08" }, raw)).rows).toEqual([{ name: "Tubetraffic", broker_income: 360 }]);
+    expect((await getAsgRaw({ cut: "network", date: "2026-12-08" }, raw)).rows).toEqual([{ name: "ExoClick", broker_income: 50 }]);
+    expect((await getAsgRaw({ cut: "date", date: "2026-12-08" }, raw)).rows).toEqual([{ name: "2026-12-08", broker_income: 436.47 }]);
     await expect(getAsgRaw({ cut: "website", date: "2026-12-01" }, raw)).rejects.toThrow("Сырого ответа нет");
     await expect(getAsgRaw({ cut: "country", date: "2026-12-08", site: "nope.test" }, raw)).rejects.toThrow("Сайт не найден");
     await expect(getAsgRaw({ cut: "../secrets" as never, date: "2026-12-08" }, raw)).rejects.toThrow("cut:");
