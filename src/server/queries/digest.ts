@@ -166,8 +166,11 @@ export async function digestData(db: PrismaClient, day: string, now = new Date()
       SELECT s.domain name, SUM(g.revenue) ${cur}::float8 revenue, SUM(g.margin) ${cur}::float8 margin, SUM(g.page_loads) ${cur}::float8 loads,
         SUM(g.revenue) ${prev}::float8 p_revenue, SUM(g.page_loads) ${prev}::float8 p_loads
       FROM v_site_geo_daily g JOIN "Site" s ON s.id = g.site_id WHERE ${win} GROUP BY s.id, s.domain`,
-    db.$queryRaw<{ title: string; cost: number }[]>`
-      SELECT COALESCE(cs.title, c."sourceSlug") title, SUM(c.cost)::float8 cost FROM "FactCost" c LEFT JOIN "CostSource" cs ON cs.slug = c."sourceSlug"
+    db.$queryRaw<{ title: string; cost: number; assumed: number; priced: number }[]>`
+      SELECT COALESCE(cs.title, c."sourceSlug") title, SUM(c.cost)::float8 cost,
+        COALESCE(SUM(c.cost) FILTER (WHERE c.origin = 'ASG' AND c."rateModel" = 'REVSHARE'), 0)::float8 assumed,
+        COALESCE(SUM(c.cost) FILTER (WHERE c.origin = 'ASG' AND c."rateModel" = 'CPM'), 0)::float8 priced
+      FROM "FactCost" c LEFT JOIN "CostSource" cs ON cs.slug = c."sourceSlug"
       WHERE c.date BETWEEN ${curFrom}::date AND ${day}::date AND c."siteId" IN ${LIVE} GROUP BY 1`,
     db.$queryRaw<{ n: number }[]>`SELECT COUNT(*)::int n FROM (SELECT "siteId" FROM "BundleSite" WHERE "siteId" IN ${LIVE} GROUP BY 1 HAVING COUNT(*) > 1) x`,
     // Every active alert, new and costly first; grouped by rule and level below.
@@ -204,7 +207,8 @@ export async function digestData(db: PrismaClient, day: string, now = new Date()
     bundlesOverlap: n(overlap[0]?.n) > 0,
     formats: formats.map((f) => ({ format: f.format, revenue: n(f.revenue), prevRevenue: avg(f.p_revenue) })),
     sites: sites.map((s) => ({ name: s.name, revenue: n(s.revenue), margin: n(s.margin), prevRevenue: avg(s.p_revenue), pageLoads: n(s.loads), prevLoads: avg(s.p_loads) })),
-    costs: costs.map((c) => ({ title: c.title, cost: n(c.cost) })),
+    // An assumed part marks the whole line: the figure is not what was paid. Priced days mark it «≈» (ADR 0029).
+    costs: costs.map((c) => ({ title: c.title, cost: n(c.cost), basis: n(c.assumed) > 0 ? "assumed" as const : n(c.priced) > 0 ? "priced" as const : "actual" as const })),
     alerts: alertGroups(alerts, fresh),
     health, incomplete: !ready,
   };

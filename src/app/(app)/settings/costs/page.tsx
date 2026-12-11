@@ -61,7 +61,7 @@ export default async function CostsSettings() {
           ))}</ul>
         )}
       </Section>
-      <Section title="Источники трафика из AdSpyglass" sub="Расход = сколько заплачено источнику: сумма из ADOK (там она называется «выручка») × доля. 100% — вся сумма, 0% — бесплатный трафик (Direct). Считается каждую ночь вместе с выгрузкой">
+      <Section title="Источники трафика из AdSpyglass" sub="Фактический расход — только из импорта выше: кабинет источника знает, сколько вы заплатили. День рядом с загруженным (до 30 дней) считается по его цене за загрузку. Пока факта нет, расход источника — допущение: выручка его трафика из AdSpyglass × доля. Это не оплата: за 1–8 декабря 2026 допущение давало $1 849 при $2 483 по кабинету TubeTraffic. Доля 100% — вся сумма, 0% — бесплатный трафик (Direct)">
         {asgSources.length === 0 ? <p className="text-sm text-muted">Появятся после первой ночной выгрузки AdSpyglass</p> : (
           <ul className="divide-y divide-border">{asgSources.map((s) => (
             <li key={s.slug} className="flex flex-wrap items-end justify-between gap-4 py-3">

@@ -51,11 +51,11 @@ const ZONE_COLS: Column[] = [
 ];
 const SOURCE_COLS: Column[] = [
   { id: "source", header: "Источник трафика", kind: "text" }, { id: "loads", header: "Page loads", kind: "int" }, { id: "loadsShare", header: "Доля трафика", kind: "share" },
-  { id: "reported", header: "Сумма в ADOK", kind: "money", tooltip: "Поле, которое ADOK называет «выручкой» источника — по словам владельца, это сколько заплачено источнику" },
+  { id: "reported", header: "Сумма в ADOK", kind: "money", tooltip: "Сколько трафик источника заработал в AdSpyglass (поле «выручка» источника). Это не оплата источнику" },
   { id: "revShare", header: "В расход", kind: "share", tooltip: "Доля суммы ADOK, идущая в расход: Настройки → Расход. 0% — бесплатный трафик (Direct, Organic SE, No source)" },
-  { id: "cost", header: "Расход", kind: "money", tooltip: "Сумма в ADOK × доля" },
+  { id: "cost", header: "Расход", kind: "money", tooltip: "Фактический расход из импорта; день рядом с загруженным — по его цене за загрузку; без факта — сумма ADOK × доля (допущение, не оплата)" },
   { id: "costPer1k", header: "Цена 1000 loads", kind: "cpm" }, { id: "revPer1k", header: "Rev/1000 loads", kind: "cpm", tooltip: "Сколько трафик источника принёс на 1000 загрузок (сумма ADOK / загрузки)" },
-  { id: "romi", header: "ROMI", kind: "romi", tooltip: "(сумма ADOK − расход) / расход. У revshare-источника с долей 100% всегда 0 — считать есть смысл у источников со ставкой за уника или за 1000 loads" },
+  { id: "romi", header: "ROMI", kind: "romi", tooltip: "(сумма ADOK − расход) / расход: сколько трафик источника заработал сверх того, что стоил. Пока фактический расход не загружен, при доле 100% это всегда 0" },
   { id: "uniquesBought", header: "Куплено уников", kind: "int", tooltip: "Из счетов за трафик (ставка за уника); у revshare-источников нет" },
   { id: "share", header: "Доля расхода", kind: "share" },
 ];

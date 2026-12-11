@@ -63,7 +63,8 @@ export interface DigestData {
   /** A site sits in several bundles: bundle lines do not add up to the network total. */
   bundlesOverlap: boolean;
   sites: DigestSite[];
-  costs: { title: string; cost: number }[];
+  /** `basis`: where the figure comes from — the spend loaded for the day, the price of the nearest loaded day, or the assumption (ADR 0029). */
+  costs: { title: string; cost: number; basis?: "actual" | "priced" | "assumed" }[];
   alerts: DigestAlert[];
   /** Loading problems in words: a failed run, a paused queue, cost not loaded. */
   health: string[];
@@ -466,8 +467,12 @@ function blocks(d: DigestData, o: Required<Pick<DigestOptions, "minAmount" | "pr
   const costs = d.costs.filter((c) => Math.round(c.cost) !== 0).sort((a, b) => b.cost - a.cost);
   const costSum = costs.reduce((a, c) => a + c.cost, 0); // display only: shares of the rows shown
   if (costs.length) {
-    const mw = Math.max(7, moneyWidth(costs.map((c) => c.cost)));
-    head.push(`🚦 <b>Расход на трафик</b>\n` + pre(costs.map((c) => row([c.title, usd(c.cost), costSum ? `${Math.round((c.cost / costSum) * 100)}%` : ""], [nameWidth([mw, 4]), mw, 4]))));
+    // «≈» — priced by the nearest day with actual spend; «*» — no actual spend at all, the source's traffic revenue stands in.
+    const money = (c: (typeof costs)[number]) => `${c.basis === "priced" ? "≈" : ""}${usd(c.cost)}${c.basis === "assumed" ? "*" : ""}`;
+    const mw = Math.max(7, ...costs.map((c) => money(c).length));
+    const notes = [costs.some((c) => c.basis === "priced") && "≈ по цене ближайшего дня с фактическим расходом", costs.some((c) => c.basis === "assumed") && "* факта нет: взята выручка трафика источника, это не оплата"].filter(Boolean);
+    head.push(`🚦 <b>Расход на трафик</b>\n` + pre(costs.map((c) => row([c.title, money(c), costSum ? `${Math.round((c.cost / costSum) * 100)}%` : ""], [nameWidth([mw, 4]), mw, 4])))
+      + (notes.length ? `\n<i>${notes.join(" · ")}</i>` : ""));
   }
 
   // Week and month: the trends, not today's fires — no problem list, the change bar grows with the period.
