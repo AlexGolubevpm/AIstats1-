@@ -41,6 +41,8 @@ for (const s of SCHEDULES) {
   await queue(s.queue).upsertJobScheduler(s.name, { pattern: s.pattern, tz: "UTC" }, { name: s.name, data: {} });
 }
 log("schedules registered", { schedules: SCHEDULES.map((s) => `${s.name} ${s.pattern}`) });
+// The account-level cuts once at start as well (six requests): a deploy does not wait for 03:50 to reconcile with the cabinet.
+if (cfg.asg.configured) await queue("asg").add("asg:account", {}).catch((e: Error) => log("asg:account not queued", { error: e.message }));
 // Downtime catch-up: days of this month without a per-site country cut are backfilled right away
 // (full mode, within the request budget) instead of waiting for someone to notice on the UI.
 if (cfg.asg.configured) {

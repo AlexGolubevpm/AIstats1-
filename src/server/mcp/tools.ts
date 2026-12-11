@@ -175,7 +175,7 @@ export async function getTasks(a: { status?: string; assignee?: string; site?: s
 
 
 /** AdSpyglass cuts as they are stored in the raw store: account-level ones and one folder per site. */
-export const RAW_CUTS = ["website", "spot", "country", "network", "device", "traffic_source", "ad_type", "hour", "platform", "browser", "popunder_geo", "source_t12"] as const;
+export const RAW_CUTS = ["website", "spot", "date", "country", "network", "device", "traffic_source", "ad_type", "hour", "platform", "browser", "popunder_geo", "source_t12"] as const;
 export type RawCut = (typeof RAW_CUTS)[number];
 const RAW_MAX_ROWS = 300;
 
@@ -194,7 +194,12 @@ export async function getAsgRaw(a: { cut: RawCut; date: string; site?: string; r
     if (!s) throw new ToolError(`Сайт не найден: ${a.site}`);
     if (s.adsgSiteId == null) throw new ToolError(`У сайта ${s.domain} нет ID AdSpyglass`);
     folder = `${a.cut}/${s.adsgSiteId}`;
-  } else if (a.cut !== "website" && a.cut !== "spot") throw new ToolError(`Разрез ${a.cut} хранится по сайтам: укажите site`);
+  } else if (a.cut !== "website" && a.cut !== "spot") {
+    // Without a site: the account-level copy stored by asg:account (the day's total, traffic sources, ad networks).
+    const account = ({ date: "date", traffic_source: "traffic_source", network: "adnetwork_squashed" } as Record<string, string>)[a.cut];
+    if (!account) throw new ToolError(`Разрез ${a.cut} по аккаунту не хранится: укажите site`);
+    folder = `account/${account}`;
+  }
   const keys = await raw.list(`raw/adspyglass/${folder}/${a.date}/`);
   if (!keys.length) throw new ToolError(`Сырого ответа нет: ${folder} за ${a.date} (хранится 90 дней, у старых дней — только последний прогон)`);
   // keys are ordered by run id (cuid), so the last is the latest run; run = 1 is the earliest stored

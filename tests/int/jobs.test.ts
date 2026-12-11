@@ -32,6 +32,36 @@ describe("job handlers", () => {
     expect(windowFor("metrika", { db, cfg, raw, today }, { from: "2026-09-01", to: "2026-09-02" })).toEqual({ from: "2026-09-01", to: "2026-09-02" });
   });
 
+  it("asg:account stores the account-level cuts of the last two days and says how far the cabinet total is from the sum over sites (2026-12-09: $436 against $400)", async () => {
+    const { SCHEDULES } = await import("@/server/jobs/handlers");
+    expect(SCHEDULES).toContainEqual({ name: "asg:account", pattern: "50 3 * * *", queue: "asg" });
+    const cfg = config({ ASG_AUTH_EMAIL: "e", ASG_AUTH_TOKEN: "t", ASG_MIN_INTERVAL_MS: "0" });
+    expect(windowFor("asg:account", { db, cfg, raw, today }, {})).toEqual({ from: "2026-09-20", to: "2026-09-21" });
+    const store = new LocalRawStore(mkdtempSync(path.join(tmpdir(), "raw-")));
+    const [sites] = await db.$queryRaw<{ r: number }[]>`SELECT SUM("revenueReported")::float8 r FROM "FactRevenueGeo" WHERE date = '2026-09-21'`;
+    const urls: URL[] = [];
+    const fetchImpl = (async (u: URL | string, init?: RequestInit) => {
+      const url = asgUrl(u, init); urls.push(url);
+      const g = url.searchParams.get("group_by"), day = url.searchParams.get("from");
+      // the 21st: the account earned 10% more than the sites add up to; the 20th matches
+      const total = day === "2026-09-21" ? sites.r * 1.1 : null;
+      if (g === "date") return new Response(JSON.stringify(total == null ? [] : [{ name: day, hits: 100, broker_income: total }]));
+      if (g === "traffic_source") return new Response(JSON.stringify([{ name: "Tubetraffic", hits: 90, broker_income: 5 }, { name: "Direct", hits: 10, broker_income: 1 }]));
+      return new Response(JSON.stringify([{ name: "ExoClick", hits: 100, broker_income: 6 }]));
+    }) as typeof fetch;
+    const r = await runJob("asg:account", { db, cfg, raw: store, today, fetchImpl }, {});
+    expect(r.status).toBe("partial");
+    const run = await db.ingestRun.findFirstOrThrow({ where: { job: "asg:account" } });
+    expect(run.error).toMatch(/^21\.09: в кабинете \$[\d.]+, по сайтам \$[\d.]+ — 9\.1% выручки не привязано к сайтам$/);
+    // the 20th has no account total to compare with: nothing is said about it
+    expect(urls).toHaveLength(6); // three cuts × two days
+    expect(urls.every((u) => !u.searchParams.has("platforms_ids[]"))).toBe(true); // the whole account
+    expect([...new Set(urls.map((u) => u.searchParams.get("group_by")))].sort()).toEqual(["adnetwork_squashed", "date", "traffic_source"]);
+    expect((await store.list("raw/adspyglass/account/")).map((k) => k.split("/").slice(3, 5).join("/")).sort()).toEqual(
+      ["adnetwork_squashed/2026-09-20", "adnetwork_squashed/2026-09-21", "date/2026-09-20", "date/2026-09-21", "traffic_source/2026-09-20", "traffic_source/2026-09-21"]);
+    expect(run.rowsUpsert).toBe(7);
+  });
+
   it("raw:prune runs nightly as its own IngestRun and reports what it deleted", async () => {
     const { rawKey } = await import("@/server/ingest/raw-store");
     const { SCHEDULES } = await import("@/server/jobs/handlers");

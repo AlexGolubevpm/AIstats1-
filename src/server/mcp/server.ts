@@ -95,7 +95,7 @@ export async function createMcpServer(): Promise<McpServer> {
       scope: z.enum(["bundle", "site", "geo", "zone", "network", "format", "deal", "source", "system"]).optional() }, annotations: ro,
   }, wrap("get_hypotheses", getHypotheses));
   server.registerTool("get_asg_raw", {
-    description: "Сырой ответ AdSpyglass, как его прислал ADOK (последний прогон дня): имена полей и первые строки. Для проверки маппинга, когда цифры в отчётах выглядят неверно. Разрезы website и spot — по аккаунту (site не нужен; spot по сайту — с site); остальные хранятся по сайтам. run — номер прогона за день (1 — самый ранний из сохранённых).",
+    description: "Сырой ответ AdSpyglass, как его прислал ADOK (последний прогон дня): имена полей и первые строки. Для проверки маппинга, когда цифры в отчётах выглядят неверно. Разрезы website и spot — по аккаунту (site не нужен; spot по сайту — с site). date, traffic_source и network без site — копия по всему аккаунту (как в кабинете, для сверки с суммой по сайтам); остальные хранятся по сайтам. run — номер прогона за день (1 — самый ранний из сохранённых).",
     inputSchema: { cut: z.enum(RAW_CUTS), date, site: z.string().optional().describe("домен"), run: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(300).optional().describe("строк, по умолчанию 50") },
     annotations: ro,
   }, wrap("get_asg_raw", (a: Parameters<typeof getAsgRaw>[0]) => getAsgRaw(a)));

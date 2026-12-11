@@ -4,7 +4,7 @@ import { addDays } from "@/lib/period";
 import type { Config } from "@/server/config";
 import { evaluateAlerts } from "@/server/domain/alerts/rules";
 import { AsgClient } from "@/server/ingest/adspyglass/client";
-import { ingestSiteGeo, ingestSiteTotals, ingestSiteZones, rawGeoKeys, reprocessGeoFromRaw } from "@/server/ingest/adspyglass/ingest";
+import { ingestAccountCuts, ingestSiteGeo, ingestSiteTotals, ingestSiteZones, rawGeoKeys, reprocessGeoFromRaw } from "@/server/ingest/adspyglass/ingest";
 import { MetrikaClient } from "@/server/ingest/metrika/client";
 import { ingestMetrika } from "@/server/ingest/metrika/ingest";
 import type { RawStore } from "@/server/ingest/raw-store";
@@ -30,7 +30,7 @@ export async function configuredSources(db: PrismaClient, cfg: Config): Promise<
 export interface JobContext { db: PrismaClient; cfg: Config; raw: RawStore; today?: string; fetchImpl?: typeof fetch; now?: Date }
 export interface JobData { from?: string; to?: string; siteId?: string; mode?: BackfillMode }
 
-export const JOB_NAMES = ["asg:totals", "asg:sites", "asg:backfill", "asg:buying", "metrika", "derive", "geo:reprocess", "raw:prune", "digest"] as const;
+export const JOB_NAMES = ["asg:totals", "asg:sites", "asg:account", "asg:backfill", "asg:buying", "metrika", "derive", "geo:reprocess", "raw:prune", "digest"] as const;
 export type JobName = (typeof JOB_NAMES)[number];
 
 const todayOf = (ctx: JobContext) => ctx.today ?? new Date().toISOString().slice(0, 10);
@@ -59,6 +59,7 @@ export function windowFor(name: JobName, ctx: JobContext, data: JobData, plan: A
   switch (name) {
     case "asg:totals": return { from: addDays(t, -1), to: t };
     case "asg:sites": return { from: addDays(t, -plan.restateDays), to: addDays(t, -1) };
+    case "asg:account": return { from: addDays(t, -2), to: addDays(t, -1) }; // yesterday and the day networks are still reporting for
     case "asg:backfill": return defaultWindow(t, data.mode);
     case "asg:buying": return { from: addDays(t, -30), to: addDays(t, -1) }; // the default period of /buying
     case "metrika": return { from: addDays(t, -1), to: t };
@@ -96,6 +97,11 @@ export async function runJob(name: JobName, ctx: JobContext, data: JobData = {})
     }
     return withIngestRun(db, { source: "adspyglass", job: name, ...w }, async (runId) => {
       const deps = { db, client, raw, runId };
+      if (name === "asg:account") {
+        // The account as the cabinet shows it: stored for reconciliation, three requests a day of the window (ADR 0030).
+        const r = await ingestAccountCuts(deps, days(w.from, w.to));
+        return { rows: r.rows, requests: client.requests, partial: r.failed };
+      }
       if (name === "asg:totals") {
         const r = await ingestSiteTotals(deps, days(w.from, w.to));
         return { rows: r.rows, requests: client.requests };
@@ -241,6 +247,7 @@ async function runBackfill(ctx: JobContext, client: AsgClient, w: { from: string
 /** Repeatable schedules (UTC). The ASG hourly job is ONE account-level request per day in its window (yesterday + today). */
 export const SCHEDULES: { name: JobName; pattern: string; queue: "asg" | "main" }[] = [
   { name: "asg:totals", pattern: "5 * * * *", queue: "asg" },
+  { name: "asg:account", pattern: "50 3 * * *", queue: "asg" },
   { name: "asg:sites", pattern: "0 4 * * *", queue: "asg" },
   { name: "asg:backfill", pattern: "*/30 * * * *", queue: "asg" },
   { name: "metrika", pattern: "15 * * * *", queue: "main" },

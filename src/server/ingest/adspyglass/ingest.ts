@@ -137,6 +137,43 @@ export async function ingestSiteTotals(deps: AsgIngestDeps, dates: string[]): Pr
   return { rows, unknown: [...unknown] };
 }
 
+/** Cuts over the whole account, as the cabinet shows a day: the day's total, traffic sources, ad networks. */
+export const ACCOUNT_CUTS = ["date", "traffic_source", "adnetwork_squashed"] as const;
+
+/**
+ * Daily (asg:account, ADR 0030): the account-level cuts of each day are stored as they came —
+ * nothing is written to the facts. The cabinet's total of a day can be larger than the sum over
+ * sites: ADOK does not tie every network's revenue to a site, and the service reads per site.
+ * A day where the two are more than 2% apart is reported, so the gap is seen and can be traced
+ * to a source or a network in the stored responses (MCP get_asg_raw).
+ */
+export async function ingestAccountCuts(deps: AsgIngestDeps, dates: string[]): Promise<{ rows: number; failed: string[] }> {
+  const { db, client, raw, runId } = deps;
+  const money = (v: number) => `$${v.toFixed(2)}`;
+  let rows = 0;
+  const failed: string[] = [];
+  for (const date of dates) {
+    for (const cut of ACCOUNT_CUTS) {
+      try {
+        const body = await client.report({ from: date, to: date, groupBy: cut });
+        await raw.put(rawKey("adspyglass", `account/${cut}`, date, runId), body);
+        rows += body.length;
+        if (cut !== "date" || !body.length) continue;
+        const account = body.reduce((a, r) => a + (Number(r.broker_income) || 0), 0);
+        const stored = await db.factRevenueGeo.aggregate({ _sum: { revenueReported: true }, where: { date: d(date) } });
+        const sites = Number(stored._sum.revenueReported ?? 0);
+        if (reconcile(sites, account) != null) {
+          failed.push(`${date.slice(8, 10)}.${date.slice(5, 7)}: в кабинете ${money(account)}, по сайтам ${money(sites)} — ${(Math.abs(account - sites) / account * 100).toFixed(1)}% выручки не привязано к сайтам`);
+        }
+      } catch (e) {
+        if (e instanceof AsgError && (e.pausesQueue || e.kind === "budget")) throw e;
+        failed.push(`${date} ${cut} по аккаунту: ${(e as Error).message}`);
+      }
+    }
+  }
+  return { rows, failed };
+}
+
 // Versioned by filter name: a flag raised while website_id was used does not block platforms_ids.
 export const FILTER_IGNORED_KEY = "asg_site_filter_ignored:platforms_ids";
 const RECHECK_DAYS = 7;
