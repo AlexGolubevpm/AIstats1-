@@ -24,13 +24,31 @@ import { matchPlacement } from "@/server/domain/inventory";
 import { matchZonesToPlacements } from "@/server/services/inventory";
 import { CountryResolver } from "@/server/ingest/normalize";
 import { rawKey, type RawStore } from "@/server/ingest/raw-store";
-import { AsgClient, AsgError } from "./client";
+import { AsgClient, AsgError, type AsgRow, type ReportParams } from "./client";
 import { BY_LOADS, BY_STORED, allocateBroker, allocateFormats, mapCountryRows, mapDeviceRows, mapFormatRows, mapHourRows, mapNetworkRows, mapSpotRows, mapTechRows, mapTrafficSourceRows, mapWebsiteRows, optionalFields,
   type DeviceCell, type FormatCell, type GeoCell, type HourCell, type Measures, type NetworkCell, type TechCell, type TrafficSourceCell } from "./map";
 import { DEFAULT_PLAN, type AsgPlan } from "./plan";
 import { T12, T12_TIERS, countryValues, popunderScoped, readBuyingFilters, spotValues, t12Revenue, t12Scoped } from "./filters";
 
 export interface AsgIngestDeps { db: PrismaClient; client: AsgClient; raw: RawStore; runId: string }
+
+/** How many more times a report ADOK could not build is asked for. */
+export const BUILD_RETRIES = 2;
+/**
+ * A report ADOK could not build is asked for again (ADR 0031): the client's `bad_request` — a 422, which ADOK also
+ * answers when the build itself fails, or an answer that is not rows. The error is on their side and passes. On
+ * 21 Dec 2026 one request in fifty to a hundred failed at once, without pausing the queue, while the same request
+ * seconds later came back; each failure cost a cut of a site, the zones of a whole day or a run. Every attempt is a
+ * request like any other: it waits its turn and takes the daily budget. A refusal that pauses the queue (keys, 429,
+ * connection), the budget stop and a 5xx the client has already waited out are not asked again.
+ */
+async function ask(client: AsgClient, p: ReportParams): Promise<AsgRow[]> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await client.report(p); } catch (e) {
+      if (!(e instanceof AsgError) || e.kind !== "bad_request" || attempt >= BUILD_RETRIES) throw e;
+    }
+  }
+}
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const dec = (v: number) => new Decimal(v).toDecimalPlaces(4).toString();
@@ -120,7 +138,7 @@ export async function ingestSiteTotals(deps: AsgIngestDeps, dates: string[]): Pr
   const unknown = new Set<string>();
   let rows = 0;
   for (const date of dates) {
-    const body = await client.report({ from: date, to: date, groupBy: "website" });
+    const body = await ask(client, { from: date, to: date, groupBy: "website" });
     await raw.put(rawKey("adspyglass", "website", date, runId), body);
     for (const t of mapWebsiteRows(body)) {
       const site = (t.adsgSiteId && byId.get(t.adsgSiteId)) || byDomain.get(t.domain);
@@ -155,7 +173,7 @@ export async function ingestAccountCuts(deps: AsgIngestDeps, dates: string[]): P
   for (const date of dates) {
     for (const cut of ACCOUNT_CUTS) {
       try {
-        const body = await client.report({ from: date, to: date, groupBy: cut });
+        const body = await ask(client, { from: date, to: date, groupBy: cut });
         await raw.put(rawKey("adspyglass", `account/${cut}`, date, runId), body);
         rows += body.length;
         if (cut !== "date" || !body.length) continue;
@@ -210,7 +228,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
   const failed: string[] = [];
   try {
   for (const date of dates) {
-    const websiteBody = await client.report({ from: date, to: date, groupBy: "website" });
+    const websiteBody = await ask(client, { from: date, to: date, groupBy: "website" });
     await raw.put(rawKey("adspyglass", "website", date, runId), websiteBody); // the split's reference, kept for reprocessing
     const siteRows = mapWebsiteRows(websiteBody).filter((t) => t.adsgSiteId != null);
     const siteTotal = new Map(siteRows.map((t) => [t.adsgSiteId!, t.m]));
@@ -218,7 +236,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
     for (const s of sites) {
       try {
         let fmtsOfDay: FormatCell[] | null = null, srcsOfDay: TrafficSourceCell[] | null = null;
-        const body = await client.report({ from: date, to: date, groupBy: "country", websiteId: s.adsgSiteId! });
+        const body = await ask(client, { from: date, to: date, groupBy: "country", websiteId: s.adsgSiteId! });
         const rawCells = mapCountryRows(body, resolver);
         const cells = allocateBroker(rawCells, siteTotal.get(s.adsgSiteId!));
         const hits = cells.reduce((a, c) => a + c.m.pageLoads, 0);
@@ -236,7 +254,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           failed.push(`${s.domain} ${date}: разрез по странам пуст — оставлен итог сайта`);
         } else rows += await writeGeo(db, date, s.id, cells, "country", netId);
         if (on.network) {
-          const netBody = await client.report({ from: date, to: date, groupBy: "adnetwork_squashed", websiteId: s.adsgSiteId! });
+          const netBody = await ask(client, { from: date, to: date, groupBy: "adnetwork_squashed", websiteId: s.adsgSiteId! });
           const nets = mapNetworkRows(netBody);
           if (scopedToSite(nets.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `network/${s.adsgSiteId}`, date, runId), netBody);
@@ -244,7 +262,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           } else failed.push(`${s.domain} ${date}: сетки не по сайту — пропущены`);
         }
         if (on.device) {
-          const devBody = await client.report({ from: date, to: date, groupBy: "device", websiteId: s.adsgSiteId! });
+          const devBody = await ask(client, { from: date, to: date, groupBy: "device", websiteId: s.adsgSiteId! });
           const devs = allocateBroker(mapDeviceRows(devBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(devs.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `device/${s.adsgSiteId}`, date, runId), devBody);
@@ -252,7 +270,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           } else failed.push(`${s.domain} ${date}: устройства не по сайту — пропущены`);
         }
         if (on.traffic_source) {
-          const srcBody = await client.report({ from: date, to: date, groupBy: "traffic_source", websiteId: s.adsgSiteId! });
+          const srcBody = await ask(client, { from: date, to: date, groupBy: "traffic_source", websiteId: s.adsgSiteId! });
           const srcs = mapTrafficSourceRows(srcBody);
           if (scopedToSite(srcs.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `traffic_source/${s.adsgSiteId}`, date, runId), srcBody);
@@ -262,7 +280,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
         }
         if (on.ad_type) {
           // The format cut: its network side is the site's own, so the formats keep their split, scaled to the site total (ADR 0028).
-          const fmtBody = await client.report({ from: date, to: date, groupBy: "ad_type", websiteId: s.adsgSiteId! });
+          const fmtBody = await ask(client, { from: date, to: date, groupBy: "ad_type", websiteId: s.adsgSiteId! });
           const fmts = allocateFormats(mapFormatRows(fmtBody), siteTotal.get(s.adsgSiteId!));
           if (scopedToSite(fmts.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `ad_type/${s.adsgSiteId}`, date, runId), fmtBody);
@@ -274,7 +292,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           const zoneIds = (await db.zone.findMany({ where: { siteId: s.id, format: "POPUNDER", isActive: true }, select: { adsgZoneId: true } })).map((z) => z.adsgZoneId);
           const values = spotValues(filters.spots, zoneIds);
           if (values.length) {
-            const popBody = await client.report({ from: date, to: date, groupBy: "country", websiteId: s.adsgSiteId!, extra: { [filters.spots.param]: values } });
+            const popBody = await ask(client, { from: date, to: date, groupBy: "country", websiteId: s.adsgSiteId!, extra: { [filters.spots.param]: values } });
             const popTotal = fmtsOfDay?.find((f) => f.format === "POPUNDER")?.m ?? (await popunderTotal(db, date, s.id));
             const v = popunderScoped(popBody, popTotal, siteTotal.get(s.adsgSiteId!) ?? null);
             if (v.ok) {
@@ -288,7 +306,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
         if (on.source_t12 && filters.countries) {
           const values = countryValues(filters.countries, body, t12);
           if (values.length) {
-            const tBody = await client.report({ from: date, to: date, groupBy: "traffic_source", websiteId: s.adsgSiteId!, extra: { [filters.countries.param]: values } });
+            const tBody = await ask(client, { from: date, to: date, groupBy: "traffic_source", websiteId: s.adsgSiteId!, extra: { [filters.countries.param]: values } });
             const t12Loads = cells.filter((c) => t12.has(c.countryCode)).reduce((a, c) => a + c.m.pageLoads, 0);
             const v = t12Scoped(tBody, t12Loads, totals.get(s.adsgSiteId!) ?? null);
             if (v.ok) {
@@ -300,7 +318,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
           }
         }
         if (on.hour) {
-          const hourBody = await client.report({ from: date, to: date, groupBy: "hour", websiteId: s.adsgSiteId! });
+          const hourBody = await ask(client, { from: date, to: date, groupBy: "hour", websiteId: s.adsgSiteId! });
           const hours = allocateBroker(mapHourRows(hourBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(hours.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `hour/${s.adsgSiteId}`, date, runId), hourBody);
@@ -310,7 +328,7 @@ export async function ingestSiteGeo(deps: AsgIngestDeps, dates: string[], siteFi
         for (const kind of ["PLATFORM", "BROWSER"] as const) {
           if (!(kind === "PLATFORM" ? on.platform : on.browser)) continue;
           const groupBy = kind === "PLATFORM" ? "platform" : "browser";
-          const techBody = await client.report({ from: date, to: date, groupBy, websiteId: s.adsgSiteId! });
+          const techBody = await ask(client, { from: date, to: date, groupBy, websiteId: s.adsgSiteId! });
           const tech = allocateBroker(mapTechRows(techBody), siteTotal.get(s.adsgSiteId!), BY_LOADS);
           if (scopedToSite(tech.reduce((a, c) => a + c.m.pageLoads, 0), totals.get(s.adsgSiteId!))) {
             await raw.put(rawKey("adspyglass", `${groupBy}/${s.adsgSiteId}`, date, runId), techBody);
@@ -481,9 +499,10 @@ export async function writeNetworks(db: PrismaClient, date: string, siteId: stri
 /**
  * Nightly: zones from the spot cut. With `plan.cuts.spot_site` one request per site with
  * platforms_ids[] (zones belong to the filtered site; a response naming other domains means the
- * filter was ignored — that day falls back to the account request). Otherwise ONE account-level
- * request per day: "491410. Name (domain.com)" — the domain assigns the zone to a site; spots of
- * unknown domains are skipped.
+ * filter was ignored — that day falls back to the account request). A site whose report ADOK
+ * keeps refusing is said and left with the zones it has: the other sites are written. Otherwise
+ * ONE account-level request per day: "491410. Name (domain.com)" — the domain assigns the zone
+ * to a site; spots of unknown domains are skipped.
  */
 export async function ingestSiteZones(deps: AsgIngestDeps, dates: string[], siteFilter?: string, plan: AsgPlan = DEFAULT_PLAN): Promise<{ rows: number; failed: string[] }> {
   const { db, client, raw, runId } = deps;
@@ -499,7 +518,12 @@ export async function ingestSiteZones(deps: AsgIngestDeps, dates: string[], site
       if (plan.cuts.spot_site) {
         perSiteOk = true;
         for (const s of sites.filter((x) => x.adsgSiteId != null)) {
-          const body = await client.report({ from: date, to: date, groupBy: "spot", websiteId: s.adsgSiteId! });
+          let body: AsgRow[];
+          try { body = await ask(client, { from: date, to: date, groupBy: "spot", websiteId: s.adsgSiteId! }); } catch (e) {
+            if (e instanceof AsgError && (e.pausesQueue || e.kind === "budget")) throw e;
+            failed.push(`${s.domain} ${date}: зоны — ${(e as Error).message}`); // this site keeps the zones it has; the others are written
+            continue;
+          }
           const cells = mapSpotRows(body);
           const foreign = cells.filter((c) => c.domain && c.domain !== s.domain).length;
           if (foreign > 0 && foreign >= cells.length / 2) { // the account came back: the filter was ignored
@@ -511,7 +535,7 @@ export async function ingestSiteZones(deps: AsgIngestDeps, dates: string[], site
         }
       }
       if (!perSiteOk) {
-        const body = await client.report({ from: date, to: date, groupBy: "spot" });
+        const body = await ask(client, { from: date, to: date, groupBy: "spot" });
         await raw.put(rawKey("adspyglass", "spot", date, runId), body);
         for (const c of mapSpotRows(body)) {
           const site = c.domain ? byDomain.get(c.domain) : undefined;
