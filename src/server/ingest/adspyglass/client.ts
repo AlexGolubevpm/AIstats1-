@@ -34,6 +34,12 @@ async function refusal(res: Response): Promise<string> {
   return `${html ? ` (отвечает ${server || "не API"}${server ? ", не API" : ""})` : ""}${text ? `: ${text}` : ""}`;
 }
 
+/** A job as ADOK describes one that is not ready: `{ id, state: waiting | in_progress }`. */
+function building(body: unknown): body is { id?: unknown; state: string } {
+  return typeof body === "object" && body !== null && !Array.isArray(body) && ["waiting", "in_progress"].includes(String((body as { state?: unknown }).state));
+}
+const parse = (text: string): unknown => { try { return JSON.parse(text); } catch { return null; } };
+
 export interface AsgClientOptions {
   baseUrl: string;
   email: string;
@@ -84,6 +90,17 @@ export class AsgClient {
 
   private get headers() { return { "X-Asg-Auth-Email": this.o.email, "X-Asg-Auth-Token": this.o.token, Accept: "application/json" }; }
 
+  /**
+   * An answer that is not rows, for the run log: what ADOK said, cut short, without markup — and without
+   * our keys, should the answer echo them. Until 21 Dec 2026 the error named no answer, and what came
+   * instead of the rows on one request in a hundred could not be told.
+   */
+  private notRows(text: string): AsgError {
+    const keys = [this.o.token, this.o.email].filter((k) => k && k.length >= 6); // a real key; anything shorter would only chew up the text
+    const said = keys.reduce((t, k) => t.split(k).join("…"), text).replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+    return new AsgError("bad_request", `AdSpyglass вернул не массив строк: ${said || "пустой ответ"}`);
+  }
+
   /** Answers that end the request whatever it was: the credentials were refused, the limit was hit, the report cannot be built. A 5xx is the caller's to retry. */
   private async refuse(res: Response): Promise<void> {
     if (res.status >= 300 && res.status < 400) {
@@ -132,10 +149,11 @@ export class AsgClient {
         if (attempt < delays.length) { await this.sleep(delays[attempt]); continue; }
         throw new AsgError("server", `AdSpyglass вернул ${res.status}`, res.status);
       }
-      const body = await res.json().catch(() => null);
-      // ADOK waits up to 10 s for the report; a longer one comes back as a job to ask about.
-      if (res.status === 202) return this.awaitJob(base, body as { id?: unknown } | null);
-      if (!Array.isArray(body)) throw new AsgError("bad_request", "AdSpyglass вернул не массив строк");
+      const text = await res.text().catch(() => "");
+      const body = parse(text);
+      // ADOK waits up to 10 s for the report; a longer one comes back as a job to ask about — a 202, or a 200 with the job in it.
+      if (res.status === 202 || building(body)) return this.awaitJob(base, body as { id?: unknown } | null);
+      if (!Array.isArray(body)) throw this.notRows(text);
       return body as AsgRow[];
     }
   }
@@ -143,7 +161,9 @@ export class AsgClient {
   /**
    * Polls a report job until it is ready. Status requests are not reports: they take neither the
    * daily budget nor a pacing slot, and `requests` does not count them. A few failed status
-   * requests in a row are tolerated; the job itself is given `pollTimeoutMs` (10 minutes).
+   * requests in a row are tolerated; the job itself is given `pollTimeoutMs` (10 minutes). Ready
+   * means rows: an answer that still describes the job as waiting or in progress is not one,
+   * whether it comes as a 202 or a 200.
    */
   private async awaitJob(base: string, job: { id?: unknown } | null): Promise<AsgRow[]> {
     const id = typeof job?.id === "number" || typeof job?.id === "string" ? String(job.id) : "";
@@ -166,8 +186,10 @@ export class AsgClient {
         continue;
       }
       if (res.status === 202) { failures = 0; continue; }
-      const body = await res.json().catch(() => null);
-      if (!Array.isArray(body)) throw new AsgError("bad_request", "AdSpyglass вернул не массив строк");
+      const text = await res.text().catch(() => "");
+      const body = parse(text);
+      if (building(body)) { failures = 0; continue; } // still building, whatever the status code says
+      if (!Array.isArray(body)) throw this.notRows(text);
       return body as AsgRow[];
     }
   }
