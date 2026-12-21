@@ -6,7 +6,8 @@ import { buildNetwork } from "@tests/factories/network";
 import { config } from "@/server/config";
 import { DEFAULT_PLAN } from "@/server/ingest/adspyglass/plan";
 import { runJob, windowFor } from "@/server/jobs/handlers";
-import { LocalRawStore } from "@/server/ingest/raw-store";
+import { LocalRawStore, rawKey, type RawStore } from "@/server/ingest/raw-store";
+import { addDays } from "@/lib/period";
 import { pauseAsg } from "@/server/ingest/run";
 import { asgUrl } from "../asg-form";
 import { resetDb, testDb } from "./helpers";
@@ -191,13 +192,15 @@ describe("asg:backfill", () => {
     await db.factRevenueGeo.create({ data: { date: new Date("2026-09-22T00:00:00Z"), siteId: s1.id, networkId: net.id, countryCode: "ZZ", device: "DESKTOP", pageLoads: 1, revenueReported: "1" } });
     expect(await planCatchUp(db, "2026-09-23")).toEqual([...Array.from({ length: 19 }, (_, i) => `2026-09-${String(i + 1).padStart(2, "0")}`), "2026-09-22"]);
     const s = (await readBackfill(db))!;
-    expect([s.from, s.to, s.mode, s.stage, s.then, s.pending[0], s.pending.at(-1)]).toEqual(["2026-09-01", "2026-09-22", "core", 1, { mode: "full", skip: [] }, "2026-09-22", "2026-09-01"]);
+    // Stage 2 is for the same days: 09-20 and 09-21 inside the window have their cuts and are not read again.
+    expect([s.from, s.to, s.mode, s.stage, s.then, s.pending[0], s.pending.at(-1)]).toEqual(["2026-09-01", "2026-09-22", "core", 1, { mode: "full", skip: ["2026-09-20", "2026-09-21"] }, "2026-09-22", "2026-09-01"]);
     expect(await planCatchUp(db, "2026-09-23")).toEqual([]); // already pending: no second plan
     await cancelBackfill(db);
     await startBackfill(db, { from: "2026-09-10", to: "2026-09-12" });
     expect(await planCatchUp(db, "2026-09-23")).toEqual([]); // a backfill set by hand is left alone
     await cancelBackfill(db);
-    expect(await planCatchUp(db, "2026-09-01")).toEqual([]); // the 1st: nothing before today
+    // The 1st: the month has no days yet, but the last week is looked at across the month's border (an outage over the New Year).
+    expect(await planCatchUp(db, "2026-09-01")).toEqual(Array.from({ length: 7 }, (_, i) => `2026-08-${25 + i}`));
   });
 
   it("core: website + countries, networks, traffic sources per site and the cost; then derive, then stage 2 with the remaining cuts over the same window in the same job", async () => {
@@ -263,6 +266,146 @@ describe("asg:backfill", () => {
     await startBackfill(db, { from: "2026-09-10", to: "2026-09-12" });
     expect(await planCatchUp(db, "2026-09-16")).toEqual([]);
     expect((await readBackfill(db))!.mode).toBe("full");
+  });
+
+  describe("the worker's start after downtime (ADR 0031)", () => {
+    // The outage of 18–21 December 2026, moved to the factory's month: the worker was up through the night of 09-18 and came
+    // back on 09-21 at 06:40 UTC. Every stored response carries the run that fetched it: that is how a day's last read is known.
+    const back = new Date("2026-09-21T06:40:00Z");
+    const two = { ...DEFAULT_PLAN, restateDays: 2 }; // as on prod: a day is read on the two nights after it
+    const newStore = () => new LocalRawStore(mkdtempSync(path.join(tmpdir(), "raw-")));
+    /**
+     * One night of a working worker: the account copy of the last two days at 03:50, the per-site cuts of the plan's days at 04:00.
+     * `cuts` — how the per-site run went: its status and the sites whose responses it stored.
+     */
+    async function night(store: LocalRawStore, date: string, restateDays: number, cuts: { status?: string; sites?: number[] } = {}) {
+      const run = (job: string, at: string, n: number, status = "ok") => db.ingestRun.create({ data: { source: "adspyglass", job, status, startedAt: new Date(`${date}T${at}Z`),
+        dateFrom: new Date(`${addDays(date, -n)}T00:00:00Z`), dateTo: new Date(`${addDays(date, -1)}T00:00:00Z`) } });
+      const [account, sites] = [await run("asg:account", "03:50:00", 2), await run("asg:sites", "04:00:00", restateDays, cuts.status)];
+      for (let i = 1; i <= 2; i++) await store.put(rawKey("adspyglass", "account/date", addDays(date, -i), account.id), []);
+      for (let i = 1; i <= restateDays; i++) for (const site of cuts.sites ?? [1, 2, 3]) await store.put(rawKey("adspyglass", `country/${site}`, addDays(date, -i), sites.id), []);
+    }
+    const nights = async (store: LocalRawStore, from: string, to: string, restateDays: number) => { for (let d = from; d <= to; d = addDays(d, 1)) await night(store, d, restateDays); };
+    /** Countries for one site on each day of the window: the day is loaded as far as the facts go. */
+    const loaded = async (from: string, to: string) => {
+      const net = await db.network.findFirstOrThrow({ where: { slug: { not: "own_deals" } } });
+      const rows = [];
+      for (let d = from; d <= to; d = addDays(d, 1)) rows.push({ date: new Date(`${d}T00:00:00Z`), siteId: "s1", networkId: net.id, countryCode: "JP", device: "DESKTOP" as const, pageLoads: 1, revenueReported: "1" });
+      await db.factRevenueGeo.createMany({ data: rows, skipDuplicates: true });
+    };
+
+    it("missedLastRead: the days whose last night fell into the downtime, by the stored responses", async () => {
+      const { missedLastRead } = await import("@/server/jobs/backfill");
+      const store = newStore();
+      await nights(store, "2026-09-10", "2026-09-18", 2);
+      // 09-17 was read once, four hours after it ended; its second night was the 19th. 09-18…20 have no per-site response at all:
+      // those are missing days, found in the facts. The account copy lacks its last read for the 17th and has nothing for 18 and 19.
+      expect(await missedLastRead(db, store, back, two)).toEqual({ sites: ["2026-09-17"], account: ["2026-09-17", "2026-09-18", "2026-09-19"] });
+      // The plan says which night is a day's last: with one night 09-17 is final; with three, the days read twice are not.
+      expect((await missedLastRead(db, store, back, { ...two, restateDays: 1 })).sites).toEqual([]);
+      expect((await missedLastRead(db, store, back, DEFAULT_PLAN)).sites).toEqual(["2026-09-14", "2026-09-15", "2026-09-16", "2026-09-17"]);
+      // Until 04:00 of the last night the nightly job is still to come; a week later the day is left to a manual backfill.
+      expect((await missedLastRead(db, store, new Date("2026-09-19T03:59:00Z"), two)).sites).toEqual([]);
+      expect((await missedLastRead(db, store, new Date("2026-09-19T04:00:00Z"), two)).sites).toEqual(["2026-09-17"]);
+      expect((await missedLastRead(db, store, new Date("2026-09-24T06:00:00Z"), two)).sites).toEqual(["2026-09-17"]);
+      expect((await missedLastRead(db, store, new Date("2026-09-25T06:00:00Z"), two)).sites).toEqual([]);
+      // The night of the 17th — the last one of 09-15 — went wrong (09-16 was read again on the 18th, 09-17 only then):
+      const history = async (cuts: { status?: string; sites?: number[] }) => {
+        const s = newStore();
+        await nights(s, "2026-09-10", "2026-09-16", 2);
+        await night(s, "2026-09-17", 2, cuts);
+        await night(s, "2026-09-18", 2);
+        return (await missedLastRead(db, s, back, two)).sites;
+      };
+      expect(await history({ status: "running", sites: [1, 2] })).toEqual(["2026-09-15", "2026-09-17"]); // the worker died during the run: its row never finished
+      expect(await history({ status: "failed", sites: [1, 2] })).toEqual(["2026-09-15", "2026-09-17"]); // stopped by the budget or a pause
+      expect(await history({ sites: [1] })).toEqual(["2026-09-15", "2026-09-17"]); // finished, but only one site of three answered
+      // …while one site failing in a finished run does not send the day round again at every start.
+      expect(await history({ status: "partial", sites: [1, 2] })).toEqual(["2026-09-17"]);
+      // A reload of one site after the last night is not the night's read — unless the other sites are switched off since.
+      const reload = await db.ingestRun.create({ data: { source: "adspyglass", job: "asg:sites", status: "ok", startedAt: new Date("2026-09-19T10:00:00Z"), dateFrom: new Date("2026-09-17T00:00:00Z"), dateTo: new Date("2026-09-17T00:00:00Z") } });
+      await store.put(rawKey("adspyglass", "country/2", "2026-09-17", reload.id), []);
+      expect((await missedLastRead(db, store, back, two)).sites).toEqual(["2026-09-17"]);
+      await db.site.updateMany({ where: { id: { in: ["s1", "s3"] } }, data: { status: "PAUSED" } });
+      expect((await missedLastRead(db, store, back, two)).sites).toEqual([]);
+    });
+
+    it("planCatchUp: a day that missed its last read is read again in full — after the first stage of the missing days, or alone when nothing is missing; then it is final", async () => {
+      const { planCatchUp, readBackfill, nextStage, cancelBackfill, missedLastRead } = await import("@/server/jobs/backfill");
+      // Factory: countries on 09-20 and 09-21. On 09-23 the other days of the month are missing; 09-20 missed its last night.
+      const sep = (n: number) => `2026-09-${String(n).padStart(2, "0")}`;
+      expect(await planCatchUp(db, "2026-09-23", ["2026-09-20"])).toEqual([...Array.from({ length: 20 }, (_, i) => sep(i + 1)), "2026-09-22"]);
+      const s = (await readBackfill(db))!;
+      expect([s.from, s.to, s.mode, s.stage, s.origin, s.then]).toEqual(["2026-09-01", "2026-09-22", "core", 1, "catchup", { mode: "full", skip: ["2026-09-21"] }]);
+      expect([s.pending.length, s.pending.slice(0, 2), s.pending.includes("2026-09-20")]).toEqual([20, ["2026-09-22", "2026-09-19"], false]); // money first: only for the days that have none
+      const next = (await nextStage(db, { ...s, pending: [], done: s.pending }))!;
+      expect([next.mode, next.stage, next.pending.slice(0, 3), next.pending.length, next.done]).toEqual(["full", 2, ["2026-09-22", "2026-09-20", "2026-09-19"], 21, ["2026-09-21"]]);
+      // Nothing is missing: that day alone, all cuts at once (it has its money already), also across the month's border.
+      await cancelBackfill(db);
+      await loaded("2026-09-01", "2026-09-19");
+      const store = newStore();
+      await nights(store, "2026-09-10", "2026-09-18", 2);
+      expect((await missedLastRead(db, store, back, two)).sites).toEqual(["2026-09-17"]);
+      expect(await planCatchUp(db, "2026-09-21", ["2026-09-17"])).toEqual(["2026-09-17"]);
+      const again = (await readBackfill(db))!;
+      expect([again.from, again.to, again.mode, again.stage, again.then, again.origin, again.pending, again.done]).toEqual(["2026-09-17", "2026-09-17", "full", undefined, undefined, "catchup", ["2026-09-17"], []]);
+      const r = await runJob("asg:backfill", { db, cfg: cfg(1_000_000), raw: store, today, fetchImpl: fakeApi }, {});
+      expect(r.status).toBe("ok");
+      const run = await db.ingestRun.findFirstOrThrow({ where: { job: "asg:backfill" }, orderBy: { startedAt: "desc" } });
+      expect([run.dateFrom.toISOString().slice(0, 10), run.dateTo.toISOString().slice(0, 10), run.requests]).toEqual(["2026-09-17", "2026-09-17", 1 + 8 * 3]);
+      expect((await readBackfill(db))!.pending).toEqual([]);
+      expect(await db.ingestRun.count({ where: { source: "derive" } })).toBe(1);
+      expect((await missedLastRead(db, store, back, two)).sites).toEqual([]); // read after its last night: the next start leaves it alone
+      await cancelBackfill(db);
+      await loaded("2026-09-22", "2026-10-02");
+      expect(await planCatchUp(db, "2026-10-03", ["2026-09-30"])).toEqual(["2026-09-30"]);
+      expect((await readBackfill(db))!).toMatchObject({ from: "2026-09-30", to: "2026-09-30", mode: "full", pending: ["2026-09-30"] });
+    });
+
+    it("startupJobs: site totals first (the days to load, through today), then the backfill, then the account copy back to its first missed day", async () => {
+      const { startupJobs } = await import("@/server/jobs/handlers");
+      const { readBackfill, cancelBackfill } = await import("@/server/jobs/backfill");
+      const store = newStore();
+      await nights(store, "2026-09-10", "2026-09-18", 3); // the default plan: three nights
+      await db.factRevenueGeo.deleteMany({});
+      await loaded("2026-09-01", "2026-09-17"); // nothing since the worker went down
+      const ctx = { db, cfg: cfg(1_000_000), raw: store, now: back };
+      expect(await startupJobs({ ...ctx, cfg: config({}) })).toEqual([]); // no AdSpyglass keys: nothing to queue
+      expect(await startupJobs(ctx)).toEqual([
+        { name: "asg:totals", data: { from: "2026-09-16", to: "2026-09-21" } }, // one request a day: every day's headline within a minute
+        { name: "asg:backfill", data: {} },
+        { name: "asg:account", data: { from: "2026-09-17", to: "2026-09-20" } },
+      ]);
+      // 18…20 are missing: money first, then all cuts; 16 and 17 missed their third night: all cuts, in the second stage.
+      expect(await readBackfill(db)).toMatchObject({ from: "2026-09-16", to: "2026-09-20", mode: "core", stage: 1, origin: "catchup",
+        pending: ["2026-09-20", "2026-09-19", "2026-09-18"], then: { mode: "full", skip: [] } });
+      // A restart while that catch-up is still going: it is not planned twice, and it goes on at once instead of waiting for the half-hourly tick.
+      expect(await startupJobs(ctx)).toEqual([
+        { name: "asg:totals", data: { from: "2026-09-20", to: "2026-09-21" } },
+        { name: "asg:backfill", data: {} },
+        { name: "asg:account", data: { from: "2026-09-17", to: "2026-09-20" } },
+      ]);
+      // A calm start (a deploy): everything is loaded and final — yesterday's and today's totals, the account copy of the last two days.
+      await cancelBackfill(db);
+      await loaded("2026-09-18", "2026-09-20");
+      await nights(store, "2026-09-19", "2026-09-21", 3);
+      expect(await startupJobs(ctx)).toEqual([
+        { name: "asg:totals", data: { from: "2026-09-20", to: "2026-09-21" } },
+        { name: "asg:account", data: { from: "2026-09-19", to: "2026-09-20" } },
+      ]);
+      expect((await readBackfill(db))!.pending).toEqual([]);
+      // The raw store does not answer: what it would have told is skipped and said, the rest is queued all the same.
+      await db.factRevenueGeo.deleteMany({ where: { date: new Date("2026-09-20T00:00:00Z") } });
+      const silent: RawStore = { put: (k, b) => store.put(k, b), get: (k) => store.get(k), delete: (k) => store.delete(k), list: async () => { throw new Error("S3 is down"); } };
+      const said: string[] = [];
+      expect(await startupJobs({ ...ctx, raw: silent }, (what, e) => said.push(`${what}: ${e.message}`))).toEqual([
+        { name: "asg:totals", data: { from: "2026-09-20", to: "2026-09-21" } },
+        { name: "asg:backfill", data: {} },
+        { name: "asg:account", data: { from: "2026-09-19", to: "2026-09-20" } },
+      ]);
+      expect(said).toEqual(["last reads not checked: S3 is down"]);
+      expect((await readBackfill(db))!.pending).toEqual(["2026-09-20"]);
+    });
   });
 
   it("a cancelled backfill does nothing; a new window keeps the days already done", async () => {

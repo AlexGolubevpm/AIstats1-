@@ -2,7 +2,7 @@
 import { Worker } from "bullmq";
 import { config } from "@/server/config";
 import { db } from "@/server/db";
-import { JOB_NAMES, SCHEDULES, configuredSources, runJob, type JobData, type JobName } from "@/server/jobs/handlers";
+import { JOB_NAMES, SCHEDULES, configuredSources, runJob, startupJobs, type JobData, type JobName } from "@/server/jobs/handlers";
 import { queue, redis } from "@/server/jobs/queue";
 import { rawStoreFromEnv } from "@/server/ingest/raw-store";
 import { reprocessNoPredicted } from "@/server/ingest/adspyglass/ingest";
@@ -10,7 +10,7 @@ import { seedReference } from "@/server/seed/reference";
 import { evaluateAlerts } from "@/server/domain/alerts/rules";
 import { revshareCosts } from "@/server/services/costs";
 import { REFORECAST_DAYS, forecastDeals } from "@/server/services/deals";
-import { planCatchUp } from "@/server/jobs/backfill";
+import { readBackfill } from "@/server/jobs/backfill";
 import { generateHypotheses } from "@/server/services/hypotheses";
 import { matchZonesToPlacements } from "@/server/services/inventory";
 
@@ -41,16 +41,16 @@ for (const s of SCHEDULES) {
   await queue(s.queue).upsertJobScheduler(s.name, { pattern: s.pattern, tz: "UTC" }, { name: s.name, data: {} });
 }
 log("schedules registered", { schedules: SCHEDULES.map((s) => `${s.name} ${s.pattern}`) });
-// The account-level cuts once at start as well (six requests): a deploy does not wait for 03:50 to reconcile with the cabinet.
-if (cfg.asg.configured) await queue("asg").add("asg:account", {}).catch((e: Error) => log("asg:account not queued", { error: e.message }));
-// Downtime catch-up: days of this month without a per-site country cut are backfilled right away
-// (full mode, within the request budget) instead of waiting for someone to notice on the UI.
-if (cfg.asg.configured) {
-  try {
-    const missing = await planCatchUp(db, new Date().toISOString().slice(0, 10));
-    if (missing.length) { await queue("asg").add("asg:backfill", {}); log("catch-up backfill queued", { days: missing }); }
-  } catch (e) { log("catch-up backfill failed", { error: (e as Error).message }); }
-}
+// After downtime (ADR 0031) the schedules alone leave holes: a tick that fell into it is not run later. So the start
+// itself queues the site totals through today, the catch-up of the days that are missing or were never read on their
+// last night (within the request budget), and the account copy back to its first missed day — in that order.
+try {
+  const jobs = await startupJobs({ db, cfg, raw }, (what, e) => log(what, { error: e.message }));
+  for (const j of jobs) await queue("asg").add(j.name, j.data);
+  if (jobs.length) log("startup jobs queued", { jobs: jobs.map((j) => (j.data.from ? `${j.name} ${j.data.from}…${j.data.to}` : j.name)) });
+  const catchUp = jobs.some((j) => j.name === "asg:backfill") ? await readBackfill(db) : null;
+  if (catchUp) log("catch-up backfill queued", { mode: catchUp.mode, stage: catchUp.stage ?? null, origin: catchUp.origin ?? null, days: [...catchUp.pending].sort() });
+} catch (e) { log("startup jobs failed", { error: (e as Error).message }); }
 
 const handle = async (job: { id?: string; name: string; data: JobData }) => {
   if (!JOB_NAMES.includes(job.name as JobName)) throw new Error(`unknown job ${job.name}`);
