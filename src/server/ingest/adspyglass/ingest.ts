@@ -35,12 +35,12 @@ export interface AsgIngestDeps { db: PrismaClient; client: AsgClient; raw: RawSt
 /** How many more times a report ADOK could not build is asked for. */
 export const BUILD_RETRIES = 2;
 /**
- * A report ADOK could not build is asked for again (ADR 0031): the client's `bad_request` — a 422, which ADOK also
- * answers when the build itself fails, or an answer that is not rows. The error is on their side and passes. On
- * 21 Dec 2026 one request in fifty to a hundred failed at once, without pausing the queue, while the same request
- * seconds later came back; each failure cost a cut of a site, the zones of a whole day or a run. Every attempt is a
- * request like any other: it waits its turn and takes the daily budget. A refusal that pauses the queue (keys, 429,
- * connection), the budget stop and a 5xx the client has already waited out are not asked again.
+ * A report ADOK could not build is asked for again (ADR 0031): the client's `bad_request` — an answer that is not
+ * rows, or a 422, which ADOK also gives when the build itself fails. The error is on their side and passes. On
+ * 21 Dec 2026 one request in fifty to a hundred ended «вернул не массив строк», without pausing the queue, while
+ * the same request seconds later came back; each failure cost a cut of a site, the zones of a whole day or a run.
+ * Every attempt is a request like any other: it waits its turn and takes the daily budget. A refusal that pauses
+ * the queue (keys, 429, connection), the budget stop and a 5xx the client has already waited out are not asked again.
  */
 async function ask(client: AsgClient, p: ReportParams): Promise<AsgRow[]> {
   for (let attempt = 0; ; attempt++) {

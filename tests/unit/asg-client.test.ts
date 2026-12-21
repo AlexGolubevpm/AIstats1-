@@ -60,6 +60,37 @@ describe("AsgClient", () => {
     expect((await run([json({ id: 7 }, 202), json({}, 500), json({}, 500), json({}, 500), json({}, 500)])).kind).toBe("server");
   });
 
+  it("a job that answers 200 while it is still building is polled on, not taken for the report", async () => {
+    // 21 Dec 2026: one request in a hundred ended «вернул не массив строк» about 13 s in — the time of the first status request
+    // of a slow report. What the answer was is not known (it was not logged); a job that is still building is the likely one.
+    // The start said 202; the first status request came back 200 with the same job in it.
+    const f = fakeFetch([json({ id: 7, state: "waiting" }, 202), json({ id: 7, state: "in_progress" }), json({ id: 7, state: "waiting" }), json([{ name: "1. a.com", hits: 5 }])]);
+    const c = new AsgClient(opts(f.fn));
+    expect(await c.report({ from: "a", to: "a", groupBy: "website" })).toEqual([{ name: "1. a.com", hits: 5 }]);
+    expect(f.methods).toEqual(["POST", "GET", "GET", "GET"]);
+    expect(c.requests).toBe(1);
+    // The start itself answered 200 with a job: it is asked about like any other.
+    const g = fakeFetch([json({ id: 9, state: "in_progress" }), json([{ name: "2. b.com", hits: 1 }])]);
+    expect(await new AsgClient(opts(g.fn)).report({ from: "a", to: "a", groupBy: "website" })).toEqual([{ name: "2. b.com", hits: 1 }]);
+    expect(g.calls[1]).toBe("https://api.test/api/v2/report/9");
+    // Still building after the time a job is given: the same clear error as a job that says 202 forever.
+    let t = 0;
+    const stuck = (async (_u: unknown, init?: RequestInit) => new Response(JSON.stringify({ id: 7, state: "in_progress" }), { status: init?.method === "POST" ? 202 : 200 })) as unknown as typeof fetch;
+    const late = await new AsgClient(opts(stuck, { now: () => t, sleep: async (ms: number) => { t += ms; }, pollTimeoutMs: 60_000 })).report({ from: "a", to: "a", groupBy: "w" }).catch((e) => e);
+    expect([late.kind, late.message]).toEqual(["server", "Отчёт AdSpyglass №7 не готов за 1 мин"]);
+  });
+
+  it("an answer that is not rows says what it was — ADOK's own words, cut short, without markup and without our keys", async () => {
+    const run = (rs: (() => Response)[], extra = {}) => new AsgClient(opts(fakeFetch(rs).fn, extra)).report({ from: "a", to: "a", groupBy: "w" }).catch((e) => e);
+    expect(await run([json({ id: 7, state: "failed", error: "report generation error" })])).toMatchObject({ kind: "bad_request", message: 'AdSpyglass вернул не массив строк: {"id":7,"state":"failed","error":"report generation error"}' });
+    expect((await run([json({ id: 7 }, 202), json({ state: "failed" })])).message).toBe('AdSpyglass вернул не массив строк: {"state":"failed"}');
+    expect((await run([() => new Response("", { status: 200 })])).message).toBe("AdSpyglass вернул не массив строк: пустой ответ");
+    expect((await run([() => new Response("<html><head><style>b{}</style></head><body><h1>Bad  gateway</h1></body></html>", { status: 200 })])).message).toBe("AdSpyglass вернул не массив строк: Bad gateway");
+    expect((await run([() => new Response(`{"note":"${"x".repeat(400)}"}`, { status: 200 })])).message).toHaveLength("AdSpyglass вернул не массив строк: ".length + 160);
+    const echoed = await run([json({ error: "bad token secret-token for owner@site.test" })], { token: "secret-token", email: "owner@site.test" });
+    expect(echoed.message).toBe('AdSpyglass вернул не массив строк: {"error":"bad token … for …"}');
+  });
+
   it("treats a redirect to sign_in as an auth failure that pauses the queue", async () => {
     const f = fakeFetch([() => new Response(null, { status: 302, headers: { location: "https://api.test/users/sign_in?x=1" } })]);
     const err = await new AsgClient(opts(f.fn)).report({ from: "a", to: "a", groupBy: "website" }).catch((e) => e);
