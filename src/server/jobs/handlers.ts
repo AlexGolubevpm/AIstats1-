@@ -12,7 +12,7 @@ import { pruneRaw } from "@/server/ingest/raw-retention";
 import { AsgError } from "@/server/ingest/adspyglass/client";
 import { asgBudget, asgPause, asgRequestsToday, asgSpeed, pauseAsg, slowDownAsg, takeAsgBudget, withIngestRun } from "@/server/ingest/run";
 import { siteSliceWith } from "@/server/services/buying";
-import { daysThatFit, defaultWindow, nextStage, readBackfill, requestsPerDay, saveBackfill, startBackfill, type BackfillMode } from "./backfill";
+import { daysThatFit, defaultWindow, nextStage, missedLastRead, planCatchUp, readBackfill, requestsPerDay, saveBackfill, startBackfill, type BackfillMode } from "./backfill";
 import { DEFAULT_PLAN, corePlan, planCost, readPlan, type AsgPlan } from "@/server/ingest/adspyglass/plan";
 import { recalcCosts, revshareCosts } from "@/server/services/costs";
 import { matchZonesToPlacements } from "@/server/services/inventory";
@@ -242,6 +242,36 @@ async function runBackfill(ctx: JobContext, client: AsgClient, w: { from: string
   // Stage 2 runs in the same job (its own IngestRun) instead of waiting for the next half-hourly tick.
   if (advanced && res.status !== "failed") return runBackfill(ctx, client, w, {}, plan, parallel);
   return res;
+}
+
+/**
+ * What the worker puts on the `asg` queue at its start, in this order (ADR 0031):
+ *  1. `asg:totals` from the first day the catch-up will load through today: one request a day, so the
+ *     headline of every day the downtime cost, and today's, is in within a minute — before the cuts;
+ *  2. `asg:backfill`, when the catch-up planned days (missing ones, or ones never read on their last
+ *     night) or a backfill was interrupted: it goes on at once, not at the half-hourly tick;
+ *  3. `asg:account` for T-2…T-1 as every night, back to the first day whose account copy missed its
+ *     last read or that is being loaded. Last: the copy is compared with what the sites add up to.
+ * The schedules do not cover this: a tick that fell into the downtime is not run later.
+ * `warn` hears what could not be checked: the rest is queued all the same.
+ */
+export async function startupJobs(ctx: JobContext, warn: (what: string, e: Error) => void = () => {}): Promise<{ name: JobName; data: JobData }[]> {
+  const { db, cfg, raw } = ctx;
+  if (!cfg.asg.configured) return [];
+  const now = ctx.now ?? (ctx.today ? new Date(`${ctx.today}T12:00:00Z`) : new Date());
+  const today = now.toISOString().slice(0, 10), yesterday = addDays(today, -1);
+  // The check lists the raw store: when that fails, the totals, the missing days and the account copy still go out.
+  const none: Awaited<ReturnType<typeof missedLastRead>> = { sites: [], account: [] };
+  const missed = await missedLastRead(db, raw, now, await readPlan(db)).catch((e: Error) => { warn("last reads not checked", e); return none; });
+  const queued = await planCatchUp(db, today, missed.sites);
+  const missing = queued.filter((d) => !missed.sites.includes(d));
+  const backfill = await readBackfill(db);
+  const earliest = (...list: (string | undefined)[]) => list.filter((d): d is string => Boolean(d)).sort()[0];
+  return [
+    { name: "asg:totals", data: { from: earliest(queued[0], yesterday), to: today } },
+    ...(backfill && !backfill.cancelled && backfill.pending.length ? [{ name: "asg:backfill" as const, data: {} }] : []),
+    { name: "asg:account", data: { from: earliest(addDays(today, -2), missed.account[0], missing[0]), to: yesterday } },
+  ];
 }
 
 /** Repeatable schedules (UTC). The ASG hourly job is ONE account-level request per day in its window (yesterday + today). */
