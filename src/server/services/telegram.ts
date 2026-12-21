@@ -283,7 +283,7 @@ export function lastComplete(kind: DigestKind, now: Date): string {
   return y;
 }
 export const REPORT_LABEL: Record<DigestKind, string> = { day: "Сводка за вчера", week: "Отчёт за неделю", month: "Отчёт за месяц" };
-const SENT_KEY: Record<DigestKind, string> = { day: DIGEST_SENT_KEY, week: "telegram_weekly_sent", month: "telegram_monthly_sent" };
+export const SENT_KEY: Record<DigestKind, string> = { day: DIGEST_SENT_KEY, week: "telegram_weekly_sent", month: "telegram_monthly_sent" };
 export const JOB: Record<DigestKind, string> = { day: "digest", week: "digest:week", month: "digest:month" };
 export const startOf = (kind: DigestKind, end: string) => (kind === "week" ? addDays(end, -6) : kind === "month" ? `${end.slice(0, 7)}-01` : end);
 
@@ -323,9 +323,10 @@ export async function unfinishedReports(db: PrismaClient, source: "telegram" | "
  * 1st also the month — each its own message and IngestRun; a week or month missed then goes out at a later tick
  * (reportsDue). Data still missing WAIT_FOR_DATA_H hours
  * later — they go out anyway, marked as incomplete. The sent marks survive restarts and deploys; a
- * failed send leaves its mark unset, so the next tick tries again.
+ * failed send leaves its mark unset, so the next tick tries again. `dryRun` stops before sending and
+ * says what is due: the answer to «why did the report not come» (MCP get_runs).
  */
-export async function digestTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date()): Promise<{ status: string; skipped?: string; error?: string }> {
+export async function digestTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date(), dryRun = false): Promise<{ status: string; skipped?: string; error?: string; due?: DigestKind[] }> {
   let conn: TelegramConnection | null;
   try { conn = await getTelegram(db, cfg); } catch (e) { return { status: "skipped", skipped: `Telegram: ${(e as Error).message}` }; }
   if (!conn || !conn.chatId) return { status: "skipped", skipped: "Telegram не подключён (Настройки → Интеграции)" };
@@ -338,6 +339,7 @@ export async function digestTick(db: PrismaClient, cfg: Config, fetchImpl: TgFet
   const due = new Date(`${addDays(day, 1)}T00:00:00Z`).getTime() + (conn.hour - MSK_OFFSET_H) * 3_600_000;
   if (now.getTime() < due) return { status: "skipped", skipped: `сводка за ${day} — в ${conn.hour}:00 МСК` };
   if (now.getTime() < due + WAIT_FOR_DATA_H * 3_600_000 && !(await digestReady(db, day))) return { status: "skipped", skipped: `сводка ждёт данные за ${day}` };
+  if (dryRun) return { status: "due", due: todo };
   let result: { status: string; error?: string } = { status: "ok" };
   for (const kind of todo) {
     const end = lastComplete(kind, now);

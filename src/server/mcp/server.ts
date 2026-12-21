@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { MCP_VIEWS, SqlRejected } from "./sql-guard";
-import { getAlerts, getAsgRaw, getDeals, getForecast, getHypotheses, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, RAW_CUTS, ToolError } from "./tools";
+import { getAlerts, getAsgRaw, getDeals, getForecast, getHypotheses, getRuns, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, RAW_CUTS, ToolError } from "./tools";
 
 export const INSTRUCTIONS = `TubeStat — маржа по сети тьюб-сайтов. Только чтение. Все деньги в USD.
 Правила анализа:
@@ -99,5 +99,11 @@ export async function createMcpServer(): Promise<McpServer> {
     inputSchema: { cut: z.enum(RAW_CUTS), date, site: z.string().optional().describe("домен"), run: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(300).optional().describe("строк, по умолчанию 50") },
     annotations: ro,
   }, wrap("get_asg_raw", (a: Parameters<typeof getAsgRaw>[0]) => getAsgRaw(a)));
+  server.registerTool("get_runs", {
+    description: "Журнал прогонов, как на «Интеграциях»: загрузки AdSpyglass и Метрики, пересчёт (derive), отправка сводок в Telegram и Slack — окно, статус, запросы, строки, текст ошибки; новые сверху, по умолчанию за 3 дня. Плюс digest: что сделал бы следующий тик сводки прямо сейчас (ждёт час, ждёт данные, уже отправлено, к отправке) и за какой день, неделю и месяц отчёты уже ушли. Ничего не отправляет. Для вопросов «почему не загрузился день» и «почему не пришёл отчёт».",
+    inputSchema: { source: z.string().optional().describe("adspyglass | metrika | derive | telegram | slack | raw"), job: z.string().optional().describe("например asg:sites, asg:backfill, digest, digest:week"),
+      status: z.enum(["running", "ok", "partial", "failed"]).optional(), since: date.optional().describe("с какого дня старта, по умолчанию 3 дня назад"), limit: z.number().int().min(1).max(200).optional().describe("строк, по умолчанию 50") },
+    annotations: ro,
+  }, wrap("get_runs", (a: Parameters<typeof getRuns>[0]) => getRuns(a)));
   return server;
 }

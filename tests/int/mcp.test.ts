@@ -98,6 +98,53 @@ describe("get_asg_raw", () => {
   });
 });
 
+describe("get_runs", () => {
+  it("the run log newest first, filtered by source, job, status and start — and what the next digest tick would do, without sending", async () => {
+    const { getRuns } = await import("@/server/mcp/tools");
+    const { config } = await import("@/server/config");
+    const { saveTelegramToken, saveTelegramSettings, DIGEST_SENT_KEY } = await import("@/server/services/telegram");
+    const cfg = config({ APP_SECRET: "test-secret" });
+    const D = (x: string) => new Date(`${x}T00:00:00Z`);
+    const run = (source: string, job: string, status: string, at: string, error: string | null = null) => db.ingestRun.create({ data: { source, job, status, error,
+      dateFrom: D("2026-09-14"), dateTo: D("2026-09-20"), startedAt: new Date(at), finishedAt: status === "running" ? null : new Date(at), requests: 3, rowsUpsert: 7 } });
+    await run("adspyglass", "asg:sites", "ok", "2026-09-10T04:00:00Z");
+    await run("adspyglass", "asg:totals", "running", "2026-09-21T05:05:00Z");
+    await run("telegram", "digest", "ok", "2026-09-21T06:00:00Z");
+    await run("telegram", "digest:week", "failed", "2026-09-21T06:00:05Z", "Telegram: Bad Request: message is too long");
+    await run("slack", "digest:week", "ok", "2026-09-21T06:00:09Z");
+    const now = new Date("2026-09-21T06:10:00Z"); // Monday; yesterday is Sunday 09-20, the factory's day with countries
+
+    const all = await getRuns({}, cfg, now);
+    expect(all.runs.map((r) => `${r.source} ${r.job} ${r.status}`)).toEqual(["slack digest:week ok", "telegram digest:week failed", "telegram digest ok", "adspyglass asg:totals running"]); // the last three days
+    expect(all.runs[1]).toEqual({ source: "telegram", job: "digest:week", from: "2026-09-14", to: "2026-09-20", status: "failed", requests: 3, rows: 7,
+      started_at: "2026-09-21T06:00:05.000Z", finished_at: "2026-09-21T06:00:05.000Z", error: "Telegram: Bad Request: message is too long" });
+    expect(all.runs[3].finished_at).toBeNull();
+    expect(all.truncated).toBe(false);
+    expect((await getRuns({ source: "telegram", status: "failed" }, cfg, now)).runs.map((r) => r.job)).toEqual(["digest:week"]);
+    expect((await getRuns({ job: "digest:week" }, cfg, now)).runs).toHaveLength(2);
+    expect((await getRuns({ since: "2026-09-01", source: "adspyglass" }, cfg, now)).runs.map((r) => r.job)).toEqual(["asg:totals", "asg:sites"]);
+    expect(await getRuns({ limit: 2 }, cfg, now)).toMatchObject({ truncated: true, runs: [{ source: "slack" }, { source: "telegram" }] });
+    await expect(getRuns({ since: "yesterday" }, cfg, now)).rejects.toThrow("since:");
+    await expect(getRuns({ status: "broken" }, cfg, now)).rejects.toThrow("status:");
+
+    // The digest: nothing is connected — both channels say so; the day and whether its data is in.
+    expect(all.digest).toEqual({ day: "2026-09-20", ready: false, hour_msk: null,
+      telegram: { next: "Telegram не подключён (Настройки → Интеграции)", sent: {} }, slack: { next: "Slack не подключён", sent: {} } });
+    // Telegram connected, the hour has come, the data is in: on a Monday the day and the week are due. Asking does not send.
+    const tg = (async () => Response.json({ ok: true, result: { username: "tubestat_bot" } })) as unknown as typeof fetch;
+    await saveTelegramToken(db, cfg, "123456789:AAtesttokentesttokentesttokentest_x", tg as never);
+    await saveTelegramSettings(db, { chatId: "4242", chatTitle: "Alex G", hour: 9, minAmount: 30, enabled: true });
+    expect((await getRuns({}, cfg, new Date("2026-09-21T05:30:00Z"))).digest.telegram.next).toBe("сводка за 2026-09-20 — в 9:00 МСК");
+    expect((await getRuns({}, cfg, now)).digest).toMatchObject({ ready: false, hour_msk: 9, telegram: { next: "сводка ждёт данные за 2026-09-20" } });
+    await db.ingestRun.create({ data: { source: "derive", job: "derive", status: "ok", dateFrom: D("2026-09-17"), dateTo: D("2026-09-20"), startedAt: new Date("2026-09-21T04:45:00Z") } });
+    expect((await getRuns({}, cfg, now)).digest).toMatchObject({ ready: true, telegram: { next: "к отправке: сводка за вчера, отчёт за неделю", sent: {} } });
+    await db.appSetting.create({ data: { key: DIGEST_SENT_KEY, value: "2026-09-20" } });
+    expect((await getRuns({}, cfg, now)).digest.telegram).toEqual({ next: "к отправке: отчёт за неделю", sent: { day: "2026-09-20" } });
+    expect(await db.ingestRun.count({ where: { source: "telegram" } })).toBe(2); // nothing was sent or logged by asking
+    expect(await db.appSetting.findUnique({ where: { key: "telegram_weekly_sent" } })).toBeNull();
+  });
+});
+
 describe("MCP route", () => {
   const rpc = (body: unknown, token?: string) => POST(new Request("http://t/api/mcp", {
     method: "POST", body: JSON.stringify(body),
@@ -115,7 +162,7 @@ describe("MCP route", () => {
     expect(init.status).toBe(200);
     expect((await init.json()).result.instructions).toContain("rev_per_1k_loads");
     const list = await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" }, token)).json();
-    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["get_alerts", "get_asg_raw", "get_deals", "get_forecast", "get_hypotheses", "get_network_matrix", "get_pnl", "get_tasks", "get_zones", "query"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["get_alerts", "get_asg_raw", "get_deals", "get_forecast", "get_hypotheses", "get_network_matrix", "get_pnl", "get_runs", "get_tasks", "get_zones", "query"]);
     expect(list.result.tools.find((t: { name: string }) => t.name === "query").description).toContain("v_site_geo_daily(");
     const call = await (await rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "query", arguments: { sql: 'SELECT * FROM "Site"' } } }, token)).json();
     expect(call.result.isError).toBe(true);

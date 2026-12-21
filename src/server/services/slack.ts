@@ -16,7 +16,7 @@ import {
 } from "@/server/services/telegram";
 
 export const SLACK_SETTING = "slack";
-const SENT_KEY: Record<DigestKind, string> = { day: "slack_digest_sent", week: "slack_weekly_sent", month: "slack_monthly_sent" };
+export const SENT_KEY: Record<DigestKind, string> = { day: "slack_digest_sent", week: "slack_weekly_sent", month: "slack_monthly_sent" };
 
 interface Stored { token: string; team?: string; bot?: string; channelId?: string; channelName?: string; enabled?: boolean }
 export interface SlackView { team: string | null; bot: string | null; channelId: string | null; channelName: string | null; enabled: boolean }
@@ -206,7 +206,7 @@ export async function notifySlack(db: PrismaClient, cfg: Config, html: string, f
 }
 
 /** The half-hourly tick for Slack: the same rules as Telegram (hour, data ready, Mondays, the 1st, catching up a missed week or month), its own sent marks and runs. */
-export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date()): Promise<{ status: string; skipped?: string; error?: string }> {
+export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetch = defaultFetch, now = new Date(), dryRun = false): Promise<{ status: string; skipped?: string; error?: string; due?: DigestKind[] }> {
   let t: Awaited<ReturnType<typeof token>>;
   try { t = await token(db, cfg); } catch (e) { return { status: "skipped", skipped: `Slack: ${(e as Error).message}` }; }
   if (!t || !t.s.channelId) return { status: "skipped", skipped: "Slack не подключён" };
@@ -220,6 +220,7 @@ export async function slackTick(db: PrismaClient, cfg: Config, fetchImpl: TgFetc
   const due = new Date(`${addDays(day, 1)}T00:00:00Z`).getTime() + (set.hour - MSK_OFFSET_H) * 3_600_000;
   if (now.getTime() < due) return { status: "skipped", skipped: `Slack: сводка за ${day} — в ${set.hour}:00 МСК` };
   if (now.getTime() < due + WAIT_FOR_DATA_H * 3_600_000 && !(await digestReady(db, day))) return { status: "skipped", skipped: `Slack: сводка ждёт данные за ${day}` };
+  if (dryRun) return { status: "due", due: todo }; // asked what is due, not to send (MCP get_runs)
   let result: { status: string; error?: string } = { status: "ok" };
   for (const kind of todo) {
     const end = lastComplete(kind, now);
