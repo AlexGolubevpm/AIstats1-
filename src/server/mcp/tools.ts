@@ -11,6 +11,11 @@ import { TASK_STATUSES } from "@/server/domain/tasks";
 import { parseHorizon, parseLookback } from "@/lib/forecast";
 import { bundlesTable, devicesTable, formatsTable, geoTable, networksTable, sitesTable, zonesTable } from "@/server/queries/reports";
 import { rawStoreFromEnv, type RawStore } from "@/server/ingest/raw-store";
+import { config, type Config } from "@/server/config";
+import type { DigestKind } from "@/lib/digest";
+import { digestReady } from "@/server/queries/digest";
+import { REPORT_LABEL, SENT_KEY as TELEGRAM_SENT, digestTick, telegramView, yesterdayOf } from "@/server/services/telegram";
+import { SENT_KEY as SLACK_SENT, slackTick } from "@/server/services/slack";
 import { guardSql, MAX_ROWS } from "./sql-guard";
 
 export class ToolError extends Error {}
@@ -211,5 +216,41 @@ export async function getAsgRaw(a: { cut: RawCut; date: string; site?: string; r
     key, runs: keys.length, run: keys.indexOf(key) + 1, total_rows: rows.length,
     fields: [...new Set(rows.flatMap((r) => (r && typeof r === "object" ? Object.keys(r) : [])))],
     rows: Array.isArray(body) ? rows.slice(0, limit) : body, truncated: rows.length > limit,
+  };
+}
+
+const RUN_STATUSES = ["running", "ok", "partial", "failed"];
+const RUNS_MAX = 200;
+
+/**
+ * The run log as «Интеграции» shows it — every load, recalculation and report sent, with its window,
+ * outcome and error text — and what the next digest tick would do right now. For finding out why a
+ * day was not loaded or a report did not come: a tick that skips leaves no run, so the log alone
+ * does not say. Read only: the digest is asked what is due, nothing is sent. Error texts carry what
+ * a service answered, never a token (the senders scrub them).
+ */
+export async function getRuns(a: { source?: string; job?: string; status?: string; since?: string; limit?: number }, cfg: Config = config(), now = new Date()) {
+  if (a.since != null && !ISO.test(a.since)) throw new ToolError("since: YYYY-MM-DD");
+  if (a.status != null && !RUN_STATUSES.includes(a.status)) throw new ToolError(`status: один из ${RUN_STATUSES.join(", ")}`);
+  const limit = Math.min(RUNS_MAX, Math.max(1, Math.floor(a.limit ?? 50)));
+  const since = a.since ? new Date(`${a.since}T00:00:00Z`) : new Date(now.getTime() - 3 * 86_400_000);
+  const rows = await appDb.ingestRun.findMany({
+    where: { startedAt: { gte: since }, ...(a.source ? { source: a.source } : {}), ...(a.job ? { job: a.job } : {}), ...(a.status ? { status: a.status } : {}) },
+    orderBy: { startedAt: "desc" }, take: limit + 1,
+  });
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const day = yesterdayOf(now);
+  const marks = await appDb.appSetting.findMany({ where: { key: { in: [...Object.values(TELEGRAM_SENT), ...Object.values(SLACK_SENT)] } } });
+  const sent = (keys: Record<DigestKind, string>) => Object.fromEntries((Object.keys(keys) as DigestKind[]).flatMap((k) => {
+    const v = marks.find((m) => m.key === keys[k])?.value;
+    return v ? [[k, v]] : [];
+  }));
+  const say = (r: { skipped?: string; error?: string; due?: DigestKind[] }) => (r.due ? `к отправке: ${r.due.map((k) => REPORT_LABEL[k].toLowerCase()).join(", ")}` : r.skipped ?? r.error ?? "");
+  const [tg, sl, ready, view] = [await digestTick(appDb, cfg, undefined, now, true), await slackTick(appDb, cfg, undefined, now, true), await digestReady(appDb, day), await telegramView(appDb, cfg).catch(() => null)];
+  return {
+    runs: rows.slice(0, limit).map((r) => ({ source: r.source, job: r.job, from: iso(r.dateFrom), to: iso(r.dateTo), status: r.status, requests: r.requests, rows: r.rowsUpsert,
+      started_at: r.startedAt.toISOString(), finished_at: r.finishedAt ? r.finishedAt.toISOString() : null, error: r.error })),
+    truncated: rows.length > limit,
+    digest: { day, ready, hour_msk: view?.hour ?? null, telegram: { next: say(tg), sent: sent(TELEGRAM_SENT) }, slack: { next: say(sl), sent: sent(SLACK_SENT) } },
   };
 }
