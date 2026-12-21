@@ -3,7 +3,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import { addDays } from "@/lib/period";
 import { DEFAULT_PLAN, coreDayRequests, perDayRequests, type AsgPlan } from "@/server/ingest/adspyglass/plan";
-import type { RawStore } from "@/server/ingest/raw-store";
 
 export const BACKFILL_KEY = "asg_backfill";
 
@@ -84,70 +83,22 @@ export async function startBackfill(db: PrismaClient, w: { from: string; to: str
  * calls a day final after the same seven days (ADR 0019); older gaps are left to a manual backfill.
  */
 export const CATCHUP_LOOKBACK_DAYS = 7;
-/** Nights the account copy of a day is read on (`asg:account`: T-2…T-1 at 03:50). */
-const ACCOUNT_NIGHTS = 2;
+/** The days the catch-up has taken up again and the date it did, the last week only: `{ "2026-12-17": "2026-12-21" }`. */
+export const REREAD_KEY = "asg_catchup_reread";
 
-/**
- * Days of the last week whose last read never happened (ADR 0031). A finished day keeps growing in
- * AdSpyglass, so the night reads it again: the per-site cuts on each of the plan's `restateDays`
- * nights after it (04:00 UTC), the account copy on two (03:50). A worker that is down at that hour
- * does not come back to the day by itself: its numbers stay as they stood hours after midnight.
- * The stored responses tell when a day was read — every key carries the run that fetched it. A read
- * counts when its run started on the day's last night or later and finished (a run that failed, or
- * was killed with the worker, stopped somewhere in the middle):
- *  - `sites`: the day has per-site country responses, and no more than half of its active sites have
- *    one that counts. Half, not all: a site whose request keeps failing must not send the day round
- *    again at every start, and a reload of a single site is not the night's read. A day without any
- *    response is not listed: it is missing, and planCatchUp finds it in the facts;
- *  - `account`: the account-level copy has no response that counts.
- * A day is due once 04:00 of its last night has passed: until then the nightly job is still to come.
- */
-export async function missedLastRead(db: PrismaClient, raw: RawStore, now: Date, plan: AsgPlan = DEFAULT_PLAN): Promise<{ sites: string[]; account: string[] }> {
-  const today = now.toISOString().slice(0, 10);
-  const due = (nights: number) => daysBetween(addDays(today, -CATCHUP_LOOKBACK_DAYS), addDays(today, -nights))
-    .filter((d) => new Date(`${addDays(d, nights)}T04:00:00Z`) <= now);
-  const [siteDays, accountDays] = [due(plan.restateDays), due(ACCOUNT_NIGHTS)];
-  if (!siteDays.length && !accountDays.length) return { sites: [], account: [] };
-  const active = new Set((await db.site.findMany({ where: { status: "ACTIVE", adsgSiteId: { not: null } }, select: { adsgSiteId: true } })).map((s) => String(s.adsgSiteId)));
-  // day → site → the runs that stored a response; the account copy is one "site" of its own
-  const read = { sites: new Map<string, Map<string, string[]>>(), account: new Map<string, Map<string, string[]>>() };
-  const note = (of: Map<string, Map<string, string[]>>, day: string, site: string, run: string) => {
-    const bySite = of.get(day) ?? of.set(day, new Map()).get(day)!;
-    bySite.set(site, [...(bySite.get(site) ?? []), run]);
-  };
-  for (const key of await raw.list("raw/adspyglass/country/")) {
-    const m = /^raw\/adspyglass\/country\/(\d+)\/(\d{4}-\d{2}-\d{2})\/([^/]+)\.json$/.exec(key);
-    if (m && active.has(m[1]) && siteDays.includes(m[2])) note(read.sites, m[2], m[1], m[3]);
-  }
-  for (const key of await raw.list("raw/adspyglass/account/date/")) {
-    const m = /^raw\/adspyglass\/account\/date\/(\d{4}-\d{2}-\d{2})\/([^/]+)\.json$/.exec(key);
-    if (m && accountDays.includes(m[1])) note(read.account, m[1], "", m[2]);
-  }
-  const ids = [...read.sites.values(), ...read.account.values()].flatMap((bySite) => [...bySite.values()].flat());
-  const runs = new Map((await db.ingestRun.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, startedAt: true, status: true } })).map((r) => [r.id, r]));
-  const counts = (ids: string[] | undefined, day: string, nights: number) => {
-    const lastNight = new Date(`${addDays(day, nights)}T00:00:00Z`);
-    return (ids ?? []).some((id) => {
-      const run = runs.get(id);
-      return run != null && (run.status === "ok" || run.status === "partial") && run.startedAt >= lastNight;
-    });
-  };
-  return {
-    sites: siteDays.filter((d) => {
-      const bySite = [...(read.sites.get(d)?.values() ?? [])];
-      return bySite.length > 0 && bySite.filter((ids) => counts(ids, d, plan.restateDays)).length * 2 <= bySite.length;
-    }),
-    account: accountDays.filter((d) => !counts(read.account.get(d)?.get(""), d, ACCOUNT_NIGHTS)),
-  };
+async function rereadTaken(db: PrismaClient, since: string): Promise<Record<string, string>> {
+  const row = await db.appSetting.findUnique({ where: { key: REREAD_KEY } });
+  try { return Object.fromEntries(Object.entries(JSON.parse(row?.value ?? "{}") as Record<string, string>).filter(([day]) => day >= since)); } catch { return {}; }
 }
-
 /**
  * Catch-up after downtime (ADR 0016, ADR 0031). Two kinds of days are queued:
  *  - missing: no per-site country cut (only ZZ totals, or nothing at all) — the days of the current
  *    month and of the last week up to yesterday. They go in two stages: core (sites, networks, money,
  *    cost), newest first, then the full cuts;
- *  - `reread`: loaded, but never read on their last night (missedLastRead). They have their money: the
- *    full cuts once, in the second stage — or as a plain full backfill when nothing is missing.
+ *  - `reread`: loaded, but not read to the end on their last night (missedLastRead in catchup.ts).
+ *    They have their money: the full cuts once, in the second stage — or as a plain full backfill
+ *    when nothing is missing. Once means once: a day taken up is remembered for the week
+ *    (REREAD_KEY), so a report ADOK cannot build does not send it round again at every start.
  * The second stage is for these days only: the loaded and final days in between are skipped.
  * A running backfill is left alone — except a full one saved before the stages existed (no origin:
  * what this function queued then), in the current month: it becomes core for its pending days, then
@@ -169,7 +120,8 @@ export async function planCatchUp(db: PrismaClient, today: string, reread: strin
     WHERE date BETWEEN ${first}::date AND ${yesterday}::date AND "countryCode" <> 'ZZ'`;
   const have = new Set(rows.map((r) => r.day));
   const missing = daysBetween(first, yesterday).filter((d) => !have.has(d));
-  const again = [...new Set(reread)].filter((d) => d < today && !missing.includes(d)).sort();
+  const taken = await rereadTaken(db, addDays(today, -CATCHUP_LOOKBACK_DAYS));
+  const again = [...new Set(reread)].filter((d) => d < today && !missing.includes(d) && !(d in taken)).sort();
   const days = [...missing, ...again].sort();
   if (!days.length) return [];
   const [from, to] = [days[0], days[days.length - 1]];
@@ -179,6 +131,10 @@ export async function planCatchUp(db: PrismaClient, today: string, reread: strin
     ? { ...base, mode: "core", pending: [...missing].reverse(), stage: 1, then: { mode: "full", skip: daysBetween(from, to).filter((d) => !days.includes(d)) } }
     : { ...base, mode: "full", pending: [...again].reverse() };
   await saveBackfill(db, state);
+  if (again.length) {
+    const value = JSON.stringify({ ...taken, ...Object.fromEntries(again.map((d) => [d, today])) });
+    await db.appSetting.upsert({ where: { key: REREAD_KEY }, create: { key: REREAD_KEY, value }, update: { value } });
+  }
   return days;
 }
 

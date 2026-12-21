@@ -4,7 +4,7 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AsgClient } from "@/server/ingest/adspyglass/client";
 import { DEFAULT_PLAN } from "@/server/ingest/adspyglass/plan";
-import { FILTER_IGNORED_KEY, ingestSiteGeo, ingestSiteTotals, ingestSiteZones, rawGeoKeys, reconcile, reprocessGeoFromRaw, scopedToSite } from "@/server/ingest/adspyglass/ingest";
+import { FILTER_IGNORED_KEY, ingestAccountCuts, ingestSiteGeo, ingestSiteTotals, ingestSiteZones, rawGeoKeys, reconcile, reprocessGeoFromRaw, scopedToSite } from "@/server/ingest/adspyglass/ingest";
 import { LocalRawStore, rawKey } from "@/server/ingest/raw-store";
 import { asgBudget, asgPause, asgRequestsToday, setAsgBudget, takeAsgBudget, withIngestRun } from "@/server/ingest/run";
 import { seedReference } from "@/server/seed/reference";
@@ -488,5 +488,64 @@ describe("zones per site, hours and platforms (ADR 0016)", () => {
     expect(hours.map((h) => [h.label, h.loadsPerDay, h.revenuePerDay])).toEqual([["13:00", 600, 6], ["14:00", 400, 4]]);
     expect(hours[0].share).toBeCloseTo(0.6);
     expect((await techTable({ from: DATE, to: DATE }, "a", "PLATFORM")).map((t) => [t.name, t.loadsShare])).toEqual([["Android", 0.7], ["Windows", 0.3]]);
+  });
+});
+
+describe("a report AdSpyglass could not build (21 Dec 2026: 1–2% of requests failed at once, the same request passed seconds later)", () => {
+  const PLAN = { cuts: { country: true, network: false, device: false, traffic_source: false, ad_type: false, spot_site: true, hour: true, platform: true, browser: false } as never, restateDays: 3 };
+  const refused = () => new Response("report generation error", { status: 422 });
+
+  it("is asked for again, twice at most: the cut lands and the site's other cuts are read; three refusals in a row give the cut up for this run", async () => {
+    const seen: string[] = [];
+    let refusals = 1;
+    const { client } = fakeAsg((u) => {
+      const g = u.searchParams.get("group_by")!; seen.push(g);
+      if (g === "website") return [{ name: "101. alpha.test", hits: 1000, impressions: 800, broker_hits: 790, broker_income: 10 }];
+      if (g === "country") return [{ name: "Japan", iso: "JP", hits: 1000, impressions: 800, broker_income: 10 }];
+      if (g === "hour") return refusals-- > 0 ? refused() : [{ name: "13:00", hits: 1000, impressions: 800 }];
+      if (g === "platform") return [{ name: "Android", hits: 1000, impressions: 800 }];
+      return [];
+    });
+    const r = await ingestSiteGeo({ db, client, raw, runId: "again1" }, [DATE], "a", PLAN);
+    expect(r.failed).toEqual([]);
+    expect(seen).toEqual(["website", "country", "hour", "hour", "platform"]);
+    expect(client.requests).toBe(5); // the second attempt is a request like any other: it waits its turn and takes the budget
+    expect(await raw.list(`raw/adspyglass/hour/101/${DATE}/`)).toContain(rawKey("adspyglass", "hour/101", DATE, "again1"));
+    expect([await db.factRevenueHour.count(), await db.factRevenueTech.count({ where: { kind: "PLATFORM" } })]).toEqual([1, 1]);
+    refusals = 3; seen.length = 0;
+    const r2 = await ingestSiteGeo({ db, client, raw, runId: "again2" }, [DATE], "a", PLAN);
+    expect(seen).toEqual(["website", "country", "hour", "hour", "hour"]);
+    expect(r2.failed).toEqual(["alpha.test 2026-09-22: AdSpyglass вернул 422: report generation error"]);
+  });
+
+  it("site totals and the account copy do not fail on one refused request", async () => {
+    let n = 0;
+    const { client, calls } = fakeAsg((u) => (n++ === 0 ? refused() : u.searchParams.get("group_by") === "website" ? [{ name: "101. alpha.test", hits: 10, broker_income: 1 }] : [{ name: DATE, hits: 10, broker_income: 1 }]));
+    expect((await ingestSiteTotals({ db, client, raw, runId: "again3" }, [DATE])).rows).toBe(1);
+    expect(calls.map((u) => u.searchParams.get("group_by"))).toEqual(["website", "website"]);
+    n = 0;
+    expect(await ingestAccountCuts({ db, client, raw, runId: "again4" }, [DATE])).toEqual({ rows: 3, failed: [] });
+    expect(calls.slice(2).map((u) => u.searchParams.get("group_by"))).toEqual(["date", "date", "traffic_source", "adnetwork_squashed"]);
+    expect(await raw.list(`raw/adspyglass/account/date/${DATE}/`)).toContain(rawKey("adspyglass", "account/date", DATE, "again4"));
+  });
+
+  it("zones per site: the site whose report keeps failing stays as it was, the others are written (17 Dec: one refused request cost the day's zones of all 27 sites)", async () => {
+    const zones = async () => (await db.factRevenueZone.findMany({ orderBy: { siteId: "asc" } })).map((z) => [z.siteId, z.pageLoads]);
+    const first = fakeAsg((u) => (u.searchParams.get("platforms_ids[]") === "101" ? [{ name: "491. Footer (alpha.test)", hits: 10, impressions: 10, broker_income: 1 }] : [{ name: "492. Header (beta.test)", hits: 20, impressions: 20, broker_income: 2 }]));
+    await ingestSiteZones({ db, client: first.client, raw, runId: "zone1" }, [DATE], undefined, PLAN);
+    expect(await zones()).toEqual([["a", 10], ["b", 20]]);
+    // The last night: alpha's report is refused every time, beta's comes with the final numbers.
+    const seen: string[] = [];
+    const { client } = fakeAsg((u) => { const site = u.searchParams.get("platforms_ids[]"); seen.push(site ?? "all"); return site === "101" ? refused() : [{ name: "492. Header (beta.test)", hits: 25, impressions: 25, broker_income: 3 }]; });
+    const r = await ingestSiteZones({ db, client, raw, runId: "zone2" }, [DATE], undefined, PLAN);
+    expect(seen).toEqual(["101", "101", "101", "102"]);
+    expect(r.failed).toEqual(["alpha.test 2026-09-22: зоны — AdSpyglass вернул 422: report generation error"]);
+    expect(await zones()).toEqual([["a", 10], ["b", 25]]);
+    expect(await raw.list(`raw/adspyglass/spot/102/${DATE}/`)).toContain(rawKey("adspyglass", "spot/102", DATE, "zone2"));
+    expect(await raw.list(`raw/adspyglass/spot/101/${DATE}/`)).not.toContain(rawKey("adspyglass", "spot/101", DATE, "zone2"));
+    // A refusal that pauses the queue is not asked again and still stops the run.
+    const limited = fakeAsg(() => new Response("slow down", { status: 429 }));
+    await expect(ingestSiteZones({ db, client: limited.client, raw, runId: "zone3" }, [DATE], undefined, PLAN)).rejects.toMatchObject({ kind: "rate_limit" });
+    expect(limited.calls).toHaveLength(1);
   });
 });
