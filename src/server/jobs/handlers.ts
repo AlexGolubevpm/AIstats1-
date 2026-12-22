@@ -17,7 +17,7 @@ import { missedLastRead } from "./catchup";
 import { DEFAULT_PLAN, corePlan, planCost, readPlan, type AsgPlan } from "@/server/ingest/adspyglass/plan";
 import { recalcCosts, revshareCosts } from "@/server/services/costs";
 import { matchZonesToPlacements } from "@/server/services/inventory";
-import { forecastDeals } from "@/server/services/deals";
+import { closeRenewedDeals, forecastDeals } from "@/server/services/deals";
 import { generateHypotheses } from "@/server/services/hypotheses";
 import { ensureFreshToken, metrikaToken } from "@/server/services/metrika-connection";
 import { digestTick } from "@/server/services/telegram";
@@ -153,6 +153,7 @@ export async function runJob(name: JobName, ctx: JobContext, data: JobData = {})
   return withIngestRun(db, { source: "derive", job: name, ...w }, async () => {
     const costs = await recalcCosts(db, w.from, w.to, data.siteId) + await revshareCosts(db, w.from, w.to, data.siteId);
     await matchZonesToPlacements(db); // zones created before a place was added
+    await closeRenewedDeals(db, todayOf(ctx)); // before the alerts: a renewed deal does not ask to be renewed
     const deals = await forecastDeals(db, w.from, w.to);
     const alerts = await evaluateAlerts({ db, asOf: todayOf(ctx), configuredSources: await configuredSources(db, cfg) });
     const hyp = await generateHypotheses(db, todayOf(ctx)); // after the alerts: they feed the proposals

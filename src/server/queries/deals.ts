@@ -1,7 +1,7 @@
 // Deals pages (docs/product/04-finance-and-deals.md#deals).
 import { db } from "@/server/db";
 import type { Period } from "@/lib/period";
-import { closedPeriods, periodsOverlap, type BillingPeriod } from "@/server/domain/deals";
+import { closedPeriods, geoScopeLabel, periodsOverlap, type BillingPeriod } from "@/server/domain/deals";
 import { D, iso } from "./common";
 
 type Raw = Record<string, unknown>;
@@ -39,7 +39,7 @@ export async function dealsList(p: Period, status?: string) {
   const sums = await factSums(p);
   return deals.map((d) => ({
     id: d.id, title: d.title, advertiser: d.advertiser.name, format: d.format, places: [...new Set(d.places.map((x) => x.placement.title))].sort(), basis: d.paymentBasis, price: Number(d.price), billedVia: d.billedVia,
-    startsAt: iso(d.startsAt), endsAt: d.endsAt ? iso(d.endsAt) : null,
+    startsAt: iso(d.startsAt), endsAt: d.endsAt ? iso(d.endsAt) : null, billingPeriod: d.billingPeriod, geo: geoScopeLabel(d),
     sites: d.sites.map((s) => s.site.domain), status: d.status, ...(sums.get(d.id) ?? { forecast: 0, invoiced: 0, confirmed: 0, multiplier: null }),
   }));
 }

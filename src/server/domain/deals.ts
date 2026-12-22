@@ -65,6 +65,21 @@ export function flatPerDay(basis: PaymentBasis, price: Decimal.Value, billing: B
   return basis === "FLAT_DAILY" ? new Decimal(price) : new Decimal(price).div(flatPeriodDays(billing, termDays, date));
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * What a flat deal accrues over its whole term, day by day as the forecast counts it: a month's price over eight
+ * days of December is 8/31 of it, not the price. Null for deals paid per thousand and without a full term or price.
+ * The deal form shows it before saving, MCP get_deals after.
+ */
+export function termAccrual(basis: PaymentBasis, price: string, billing: BillingPeriod, startsAt: string, endsAt: string | null): { days: number; total: Decimal } | null {
+  if (!isFlat(basis) || !endsAt || !ISO_DAY.test(startsAt) || !ISO_DAY.test(endsAt) || endsAt < startsAt || !/^\d+(\.\d+)?$/.test(price)) return null;
+  const days = Math.round((Date.parse(`${endsAt}T00:00:00Z`) - Date.parse(`${startsAt}T00:00:00Z`)) / DAY_MS) + 1;
+  if (days > 3660) return null; // a mistyped year
+  let total = new Decimal(0);
+  for (let i = 0; i < days; i++) total = total.add(flatPerDay(basis, price, billing, days, plusDays(startsAt, i)));
+  return { days, total };
+}
+
 export const isFlat = (basis: PaymentBasis) => basis === "FLAT_DAILY" || basis === "FLAT_PERIOD";
 
 /** Which counter the amount is proportional to: used to spread a period amount over days. */
