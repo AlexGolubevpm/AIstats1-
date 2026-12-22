@@ -9,7 +9,7 @@ import { reprocessNoPredicted } from "@/server/ingest/adspyglass/ingest";
 import { seedReference } from "@/server/seed/reference";
 import { evaluateAlerts } from "@/server/domain/alerts/rules";
 import { revshareCosts } from "@/server/services/costs";
-import { REFORECAST_DAYS, forecastDeals } from "@/server/services/deals";
+import { REFORECAST_DAYS, closeRenewedDeals, forecastDeals } from "@/server/services/deals";
 import { readBackfill } from "@/server/jobs/backfill";
 import { generateHypotheses } from "@/server/services/hypotheses";
 import { matchZonesToPlacements } from "@/server/services/inventory";
@@ -25,12 +25,13 @@ await seedReference(db);
 try {
   const today = new Date().toISOString().slice(0, 10);
   const daysAgo = (n: number) => new Date(Date.now() - (n - 1) * 86_400_000).toISOString().slice(0, 10);
+  const renewed = await closeRenewedDeals(db, today); // last month's copies of renewed deals
   const deals = await forecastDeals(db, daysAgo(REFORECAST_DAYS), today);
   const costs = await revshareCosts(db, daysAgo(62), today);
   const alerts = await evaluateAlerts({ db, asOf: today, configuredSources: await configuredSources(db, cfg) });
   const zones = await matchZonesToPlacements(db); // zone names → places (ADR 0010)
   const hyp = await generateHypotheses(db, today); // proposals from the rules and the alerts (ADR 0013)
-  log("startup catch-up", { deals, costs, alerts: alerts.active, zones, hypotheses: hyp });
+  log("startup catch-up", { renewed, deals, costs, alerts: alerts.active, zones, hypotheses: hyp });
 } catch (e) { log("startup catch-up failed", { error: (e as Error).message }); }
 // One-off (ADR 0028): days ingested after ADOK dropped predicted_income get their formats, devices, hours and platforms from the stored responses.
 try {

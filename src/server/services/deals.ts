@@ -401,6 +401,31 @@ export async function setDealStatus(db: PrismaClient, id: string, status: "ACTIV
   await reforecast(db, id);
 }
 
+/**
+ * Ends the deals that were renewed by a new deal: active, past their end date, and the same advertiser has a deal of
+ * the same title (case and spaces aside) that starts after that end and is not a draft. Every month's copies stayed
+ * «активен» for good and each asked to be renewed (22 Dec 2026: 17 of 18 critical alerts). Dates, accruals and periods
+ * stay: nothing accrues after the end date whatever the status, and closed periods still wait for the advertiser's
+ * numbers. A deal without a successor is left active, its alert is real. Returns how many were ended.
+ */
+export async function closeRenewedDeals(db: PrismaClient, today: string): Promise<number> {
+  const past = await db.deal.findMany({ where: { status: "ACTIVE", endsAt: { lt: d(today) } } });
+  if (!past.length) return 0;
+  const later = await db.deal.findMany({ where: { advertiserId: { in: [...new Set(past.map((x) => x.advertiserId))] }, status: { not: "DRAFT" } }, orderBy: { startsAt: "asc" } });
+  const name = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  let closed = 0;
+  for (const old of past) {
+    const next = later.find((x) => x.id !== old.id && x.advertiserId === old.advertiserId && name(x.title) === name(old.title) && x.startsAt > old.endsAt!);
+    if (!next) continue;
+    await db.$transaction([
+      db.deal.update({ where: { id: old.id }, data: { status: "ENDED" } }),
+      db.auditLog.create({ data: { entity: "Deal", entityId: old.id, field: "status", before: old.status, after: "ENDED", reason: `продлён: ${next.title} с ${isoOf(next.startsAt)}` } }),
+    ]);
+    closed++;
+  }
+  return closed;
+}
+
 /** Only a draft deal without entered periods can be deleted; everything else keeps history. */
 export async function deleteDeal(db: PrismaClient, id: string): Promise<void> {
   const deal = await db.deal.findUniqueOrThrow({ where: { id } });

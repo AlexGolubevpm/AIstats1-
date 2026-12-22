@@ -58,6 +58,10 @@ describe("MCP tools", () => {
     expect(await getAlerts({ site: "one.test" })).toHaveLength(1);
     const deals = await getDeals({ ...P });
     expect(deals.map((d) => d.deal).sort()).toEqual(["Own popunder", "Sponsor banner"]);
+    // The terms a deal is counted by: without them a wrong date or billing period cannot be seen from outside (22 Dec 2026).
+    expect(deals.find((d) => d.deal === "Sponsor banner")).toMatchObject({ starts_at: "2026-09-20", ends_at: null, billing_period: "MONTH", geo: "все гео", accrues_over_term: null });
+    await db.deal.update({ where: { id: (await db.deal.findFirstOrThrow({ where: { title: "Sponsor banner" } })).id }, data: { paymentBasis: "FLAT_PERIOD", price: "1500", startsAt: new Date("2026-12-24"), endsAt: new Date("2026-12-31") } });
+    expect((await getDeals({ advertiser: "acme" })).find((d) => d.deal === "Sponsor banner")).toMatchObject({ ends_at: "2026-12-31", accrues_over_term: 387.1 });
     // The plan ahead from the real today: the factory's days are long past, so no pace and no months — but the shape is there.
     const fc = await getForecast({ horizon: 3 });
     expect(fc.scenario).toMatchObject({ horizon: 3, revenue_growth_pct: 0, include_drafts: false });

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { buildNetwork } from "@tests/factories/network";
 import { applyPayout, payoutDiff, reapplyPayouts, recordAsgPayout } from "@/server/services/finance";
 import { writeGeo } from "@/server/ingest/adspyglass/ingest";
-import { checkDealCopy, linkDealCopy, saveDeal, deleteDeal, setDealStatus } from "@/server/services/deals";
+import { checkDealCopy, closeRenewedDeals, linkDealCopy, saveDeal, deleteDeal, setDealStatus } from "@/server/services/deals";
 import { resetDb, testDb } from "./helpers";
 
 const db = testDb();
@@ -125,3 +125,52 @@ describe("copy of a deal on a new term", () => {
   });
 });
 
+describe("closing renewed deals", () => {
+  const base = { title: "Underplayer", advertiser: "Adv", format: "OTHER", paymentBasis: "FLAT_PERIOD" as const, price: "310", siteIds: ["s1"], geoScope: [], geoExclude: false,
+    startsAt: "2026-08-01", endsAt: "2026-08-31" as string | null, billingPeriod: "MONTH" as const, paymentTermsDays: 30, counterSource: "ASG_ZONE" as const, billedVia: "DIRECT" as const };
+  const next = { startsAt: "2026-09-01", endsAt: "2026-09-30" };
+  const statusOf = async (id: string) => (await db.deal.findUniqueOrThrow({ where: { id } })).status;
+
+  it("a deal past its end with a successor (same advertiser and title, starting later) is ended; its dates and accruals stay; the history says by what", async () => {
+    const old = await saveDeal(db, base);
+    const renewed = await saveDeal(db, { ...base, ...next, title: "  underplayer ", price: "200" }); // a new price and a typo in the case are still the same deal
+    await db.factFixDeal.create({ data: { date: new Date("2026-08-31T00:00:00Z"), dealId: old, siteId: "s1", countryCode: "ZZ", pageLoads: 0, impsOwn: 0, revenue: "10", revenueState: "FORECAST" } }).catch(() => null);
+    const sum = async () => Number((await db.factFixDeal.aggregate({ _sum: { revenue: true }, where: { dealId: old } }))._sum.revenue ?? 0);
+    const before = await sum();
+    expect(await closeRenewedDeals(db, "2026-08-31")).toBe(0); // its last day: still running
+    expect(await closeRenewedDeals(db, "2026-09-02")).toBe(1);
+    expect([await statusOf(old), await statusOf(renewed)]).toEqual(["ENDED", "ACTIVE"]);
+    expect((await db.deal.findUniqueOrThrow({ where: { id: old } })).endsAt?.toISOString().slice(0, 10)).toBe("2026-08-31");
+    expect(await sum()).toBe(before);
+    expect(await db.auditLog.findFirst({ where: { entityId: old, field: "status", after: "ENDED" } })).toMatchObject({ before: "ACTIVE", reason: "продлён: underplayer с 2026-09-01" });
+    expect(await closeRenewedDeals(db, "2026-09-03")).toBe(0);
+  });
+
+  it("is left alone: no successor, a successor that is only a draft or overlaps it, another advertiser, a paused deal", async () => {
+    const alone = await saveDeal(db, base);
+    const drafted = await saveDeal(db, { ...base, title: "Drafted" });
+    const draft = await saveDeal(db, { ...base, ...next, title: "Drafted" });
+    await db.deal.update({ where: { id: draft }, data: { status: "DRAFT" } });
+    const overlapped = await saveDeal(db, { ...base, title: "Overlapped" });
+    await saveDeal(db, { ...base, title: "Overlapped", startsAt: "2026-08-20", endsAt: "2026-09-30" });
+    const other = await saveDeal(db, { ...base, title: "Other" });
+    await saveDeal(db, { ...base, ...next, title: "Other", advertiser: "Someone else" });
+    const paused = await saveDeal(db, { ...base, title: "Paused" });
+    await saveDeal(db, { ...base, ...next, title: "Paused" });
+    await setDealStatus(db, paused, "PAUSED");
+    expect(await closeRenewedDeals(db, "2026-09-02")).toBe(0);
+    expect(await Promise.all([alone, drafted, overlapped, other, paused].map(statusOf))).toEqual(["ACTIVE", "ACTIVE", "ACTIVE", "ACTIVE", "PAUSED"]);
+  });
+
+  it("the nightly derive does it before the alerts: a renewed deal no longer asks to be renewed", async () => {
+    const { runJob } = await import("@/server/jobs/handlers");
+    const { config } = await import("@/server/config");
+    const old = await saveDeal(db, base), alone = await saveDeal(db, { ...base, title: "Not renewed" });
+    await saveDeal(db, { ...base, ...next });
+    expect((await runJob("derive", { db, cfg: config({}), raw: null as never, today: "2026-09-22" }, {})).status).toBe("ok");
+    expect([await statusOf(old), await statusOf(alone)]).toEqual(["ENDED", "ACTIVE"]);
+    const alerts = await db.alert.findMany({ where: { rule: "deal_ending", resolvedAt: null }, select: { link: true } });
+    expect(alerts.map((a) => a.link)).toContain(`/deals/${alone}`);
+    expect(alerts.map((a) => a.link)).not.toContain(`/deals/${old}`);
+  });
+});

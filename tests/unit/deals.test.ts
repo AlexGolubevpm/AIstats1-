@@ -2,8 +2,26 @@ import Decimal from "decimal.js";
 import { describe, expect, it } from "vitest";
 import {
   DealRuleError, calcAmount, checkInvoiceAmount, closedPeriods, daysInMonth, distribute, effectiveAmount, flatPerDay, flatPeriodDays, inGeoScope, isFlat,
-  nextTerm, periodsOverlap, revenueStateOf, statusAfterPayment, weightOf,
+  nextTerm, termAccrual, periodsOverlap, revenueStateOf, statusAfterPayment, weightOf,
 } from "@/server/domain/deals";
+
+describe("termAccrual: what a flat deal accrues over its term (22 Dec 2026: a $1500 deal for 24–31 December)", () => {
+  const f = (basis: "FLAT_DAILY" | "FLAT_PERIOD" | "CPM_OWN", price: string, billing: "MONTH" | "WEEK" | "TERM", from: string, to: string) => {
+    const r = termAccrual(basis, price, billing, from, to);
+    return r && [r.days, r.total.toFixed(2)];
+  };
+  it("a month's price over eight days is eight days of the month; the whole term is the price itself; a daily price is multiplied", () => {
+    expect(f("FLAT_PERIOD", "1500", "MONTH", "2026-12-24", "2026-12-31")).toEqual([8, "387.10"]);
+    expect(f("FLAT_PERIOD", "1500", "TERM", "2026-12-24", "2026-12-31")).toEqual([8, "1500.00"]);
+    expect(f("FLAT_DAILY", "1500", "MONTH", "2026-12-24", "2026-12-31")).toEqual([8, "12000.00"]);
+    expect(f("FLAT_PERIOD", "300", "MONTH", "2026-11-01", "2026-12-31")).toEqual([61, "600.00"]); // two whole months of different length
+    expect(f("FLAT_PERIOD", "70", "WEEK", "2026-12-01", "2026-12-10")).toEqual([10, "100.00"]);
+  });
+  it("says nothing without an end, a price or a valid term, and for deals paid per thousand", () => {
+    for (const r of [f("CPM_OWN", "1", "MONTH", "2026-12-01", "2026-12-31"), f("FLAT_PERIOD", "1500", "MONTH", "2026-12-24", ""), f("FLAT_PERIOD", "", "MONTH", "2026-12-01", "2026-12-31"),
+      f("FLAT_PERIOD", "abc", "MONTH", "2026-12-01", "2026-12-31"), f("FLAT_DAILY", "5", "MONTH", "2026-12-31", "2026-12-01")]) expect(r).toBeNull();
+  });
+});
 
 describe("calcAmount", () => {
   const c = { pageLoads: 2_910_004, impsOwn: 1_284_320, impsReported: 1_402_110, days: 30 };

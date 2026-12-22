@@ -8,6 +8,7 @@ import { dealsList } from "@/server/queries/deals";
 import { monthsForecast } from "@/server/queries/forecast";
 import { taskBoard } from "@/server/queries/tasks";
 import { TASK_STATUSES } from "@/server/domain/tasks";
+import { termAccrual } from "@/server/domain/deals";
 import { parseHorizon, parseLookback } from "@/lib/forecast";
 import { bundlesTable, devicesTable, formatsTable, geoTable, networksTable, sitesTable, zonesTable } from "@/server/queries/reports";
 import { rawStoreFromEnv, type RawStore } from "@/server/ingest/raw-store";
@@ -132,6 +133,8 @@ export async function getDeals(a: { status?: string; advertiser?: string; date_f
   const rest = new Map(outstanding.map((o) => [o.dealId, Number(o._sum.amountInvoiced ?? 0) - Number(o._sum.amountPaid ?? 0)]));
   return list.filter((d) => !a.advertiser || d.advertiser.toLowerCase().includes(a.advertiser.toLowerCase())).map((d) => ({
     advertiser: d.advertiser, deal: d.title, status: d.status, format: d.format, places: d.places, payment_basis: d.basis, price: d.price, billed_via: d.billedVia, sites: d.sites,
+    starts_at: d.startsAt, ends_at: d.endsAt, billing_period: d.billingPeriod, geo: d.geo,
+    accrues_over_term: termAccrual(d.basis, String(d.price), d.billingPeriod, d.startsAt, d.endsAt)?.total.toDecimalPlaces(2).toNumber() ?? null,
     forecast: d.forecast, invoiced: d.invoiced, confirmed: d.confirmed, outstanding: rest.get(d.id) ?? 0, imps_multiplier: d.multiplier, period: p,
   }));
 }

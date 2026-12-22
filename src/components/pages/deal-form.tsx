@@ -5,7 +5,9 @@ import { ActionForm, FormField } from "@/components/forms/action-form";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
+import { fmtMoney } from "@/lib/format";
 import { saveDealAction } from "@/server/actions/deals";
+import { termAccrual, type BillingPeriod, type PaymentBasis } from "@/server/domain/deals";
 
 export interface DealFormSite { id: string; domain: string; zones: { id: string; name: string }[] }
 export interface DealFormValues {
@@ -32,10 +34,16 @@ export function DealFormButton({ sites, advertisers, placements = [], values = {
   const toggleZone = (slug: string, on: boolean) => { const z = new Set(zones); on ? z.add(slug) : z.delete(slug); setZones(z); };
   const [q, setQ] = useState("");
   const [basis, setBasis] = useState(values.paymentBasis ?? "PER_1000_LOADS");
+  const [price, setPrice] = useState(values.price ?? "");
+  const [endsAt, setEndsAt] = useState(values.endsAt ?? "");
+  const [billing, setBilling] = useState(values.billingPeriod ?? "MONTH");
   const edit = Boolean(values.id);
   const [startsAt, setStartsAt] = useState(values.startsAt ?? new Date().toISOString().slice(0, 10));
   const dayBefore = (s: string) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(Date.parse(`${s}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : "");
   const overlaps = copyOf ? !copyOf.endsAt || copyOf.endsAt >= startsAt : false;
+  // What the terms on the screen add up to: a month's price on a week-long deal, or a total typed as a daily price, is seen before saving.
+  const accrual = termAccrual(basis as PaymentBasis, price.trim().replace(",", "."), billing as BillingPeriod, startsAt, endsAt || null);
+  const partial = accrual != null && basis === "FLAT_PERIOD" && billing === "MONTH" && accrual.total.lt(price.trim().replace(",", "."));
   const ru = (s: string) => (s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : "");
   return (
     <>
@@ -58,7 +66,7 @@ export function DealFormButton({ sites, advertisers, placements = [], values = {
               <Select name="paymentBasis" value={basis} onChange={(e) => setBasis(e.target.value)}>{BASIS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
             </FormField>
             <FormField name="price" label={basis.startsWith("FLAT") ? "Цена, $ (2 знака)" : "Цена за 1000, $ (до 5 знаков)"}>
-              <Input name="price" inputMode="decimal" defaultValue={values.price} required className="num" />
+              <Input name="price" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} required className="num" />
             </FormField>
           </div>
 
@@ -106,9 +114,9 @@ export function DealFormButton({ sites, advertisers, placements = [], values = {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField name="startsAt" label="Начало"><Input type="date" name="startsAt" value={startsAt} onChange={(e) => setStartsAt(e.target.value)} required /></FormField>
-            <FormField name="endsAt" label="Конец" hint="Пусто — бессрочно"><Input type="date" name="endsAt" defaultValue={values.endsAt ?? ""} /></FormField>
+            <FormField name="endsAt" label="Конец" hint="Пусто — бессрочно"><Input type="date" name="endsAt" value={endsAt} onChange={(e) => setEndsAt(e.target.value)} /></FormField>
             <FormField name="billingPeriod" label="Период счёта">
-              <Select name="billingPeriod" defaultValue={values.billingPeriod ?? "MONTH"}><option value="MONTH">Месяц</option><option value="WEEK">Неделя</option><option value="TERM">Весь срок</option></Select>
+              <Select name="billingPeriod" value={billing} onChange={(e) => setBilling(e.target.value)}><option value="MONTH">Месяц</option><option value="WEEK">Неделя</option><option value="TERM">Весь срок</option></Select>
             </FormField>
             <FormField name="paymentTermsDays" label="Срок оплаты, дней"><Input name="paymentTermsDays" inputMode="numeric" defaultValue={values.paymentTermsDays ?? 30} className="num" /></FormField>
             <FormField name="counterSource" label="Наш счётчик">
@@ -117,6 +125,13 @@ export function DealFormButton({ sites, advertisers, placements = [], values = {
               </Select>
             </FormField>
           </div>
+          {accrual && (
+            <p className={`rounded-lg px-3 py-2 text-sm ${partial || basis === "FLAT_DAILY" ? "bg-warning-soft" : "bg-surface-2"}`} data-testid="term-accrual">
+              За {accrual.days} дн. сервис начислит {fmtMoney(accrual.total.toNumber())}.
+              {basis === "FLAT_DAILY" && " Это цена за каждый день: если сумма — за весь срок, выберите «Флэт за период»."}
+              {partial && " Цена стоит за полный месяц, а срок короче: если это сумма за весь срок, поставьте период счёта «Весь срок»."}
+            </p>
+          )}
           {copyOf && overlaps && (
             <label className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2 text-sm" data-testid="end-source">
               <input type="checkbox" name="endSource" value="1" defaultChecked className="mt-0.5" />
