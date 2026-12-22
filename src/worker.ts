@@ -11,7 +11,7 @@ import { evaluateAlerts } from "@/server/domain/alerts/rules";
 import { revshareCosts } from "@/server/services/costs";
 import { REFORECAST_DAYS, closeRenewedDeals, forecastDeals } from "@/server/services/deals";
 import { readBackfill } from "@/server/jobs/backfill";
-import { generateHypotheses } from "@/server/services/hypotheses";
+import { retireSystemProposals } from "@/server/services/hypotheses";
 import { matchZonesToPlacements } from "@/server/services/inventory";
 
 const cfg = config();
@@ -30,8 +30,8 @@ try {
   const costs = await revshareCosts(db, daysAgo(62), today);
   const alerts = await evaluateAlerts({ db, asOf: today, configuredSources: await configuredSources(db, cfg) });
   const zones = await matchZonesToPlacements(db); // zone names → places (ADR 0010)
-  const hyp = await generateHypotheses(db, today); // proposals from the rules and the alerts (ADR 0013)
-  log("startup catch-up", { renewed, deals, costs, alerts: alerts.active, zones, hypotheses: hyp });
+  const retired = await retireSystemProposals(db); // «Анализ» took their place (ADR 0033)
+  log("startup catch-up", { renewed, deals, costs, alerts: alerts.active, zones, retired });
 } catch (e) { log("startup catch-up failed", { error: (e as Error).message }); }
 // One-off (ADR 0028): days ingested after ADOK dropped predicted_income get their formats, devices, hours and platforms from the stored responses.
 try {

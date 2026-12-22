@@ -5,7 +5,7 @@ import { addDays } from "@/lib/period";
 import { config } from "@/server/config";
 import { db } from "@/server/db";
 import { RuleError } from "@/server/domain/errors";
-import { checkBuyingFilters, computeSiteSlice, deleteBid, saveBid } from "@/server/services/buying";
+import { checkBuyingFilters, computeSiteSlice, deleteBid, importBids, saveBid } from "@/server/services/buying";
 import { requireSession } from "@/server/session";
 import { guarded, money, str, type ActionResult } from "./result";
 
@@ -52,6 +52,17 @@ export async function saveBidAction(_: ActionResult, f: FormData): Promise<Actio
       cpm: money(f, "cpm"), loadsPerVisit: money(f, "loadsPerVisit") || "1", validFrom: str(f, "validFrom") });
     revalidatePath("/buying");
     return { ok: true, message: "Ставка сохранена" };
+  });
+}
+
+/** The bids of the cabinet as a table, for all sites at once (/analysis). */
+export async function importBidsAction(_: ActionResult, f: FormData): Promise<ActionResult> {
+  await requireSession();
+  return guarded(async () => {
+    const file = f.get("file"), text = file instanceof File && file.size > 0 ? await file.text() : str(f, "text");
+    const r = await importBids(db, { sourceSlug: str(f, "sourceSlug"), validFrom: str(f, "validFrom"), text });
+    revalidatePath("/buying"); revalidatePath("/analysis"); revalidatePath("/overview");
+    return { ok: true, message: `Ставки сохранены, сайтов: ${r.sites}${r.errors.length ? `. Пропущено: ${r.errors.slice(0, 3).join("; ")}` : ""}` };
   });
 }
 

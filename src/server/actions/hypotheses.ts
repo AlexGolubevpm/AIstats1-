@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/server/db";
 import { requireSession } from "@/server/session";
 import { OWN_STATUS_LABEL, OWN_STATUSES, type OwnStatus } from "@/server/domain/hypotheses";
-import { createHypothesis, hypothesisFromAlert, setHypothesisStatus, setOwnStatus, updateHypothesis, type HypothesisTransition } from "@/server/services/hypotheses";
+import { createHypothesis, setHypothesisStatus, setOwnStatus, updateHypothesis, type HypothesisTransition } from "@/server/services/hypotheses";
 import { guarded, money, opt, str, type ActionResult } from "./result";
 
 const touched = () => { revalidatePath("/hypotheses"); revalidatePath("/hypotheses/[id]", "page"); revalidatePath("/alerts"); revalidatePath("/overview"); revalidatePath("/sites/[domain]", "page"); };
@@ -52,10 +52,4 @@ export async function hypothesisStatusAction(_: ActionResult, f: FormData): Prom
     touched();
     return { ok: true, message: MESSAGE[to] };
   });
-}
-
-export async function hypothesisFromAlertAction(alertId: string): Promise<void> {
-  await requireSession();
-  await hypothesisFromAlert(db, alertId);
-  touched();
 }

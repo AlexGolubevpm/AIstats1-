@@ -7,21 +7,21 @@ import { fmtDate, fmtMoney } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { db } from "@/server/db";
 import { METRIC_LABEL, OWN_STATUS_LABEL, SCOPE_LABEL, SOURCE_LABEL, STATUS_LABEL, evidenceLine, type HypScope, type Metric, type OwnStatus } from "@/server/domain/hypotheses";
-import { HYPOTHESES_PAGE, KIND_LABEL, KIND_TABS, TAB_LABEL, hypothesesList, hypothesisCounts, kindOf, topSiteIds, type HypothesisKind, type HypothesisTab } from "@/server/queries/hypotheses";
+import { HYPOTHESES_PAGE, KIND_LABEL, KIND_TABS, TAB_LABEL, hypothesesList, hypothesisCounts, kindOf, type HypothesisKind, type HypothesisTab } from "@/server/queries/hypotheses";
 import { HypothesisActions, NewHypothesisButton, OwnStatusSwitch } from "./client";
 import { fmtMetric, metricDelta } from "./format";
 
 const SCOPES = Object.keys(SCOPE_LABEL) as HypScope[];
 const TABS = Object.keys(TAB_LABEL) as HypothesisTab[];
 const KINDS = Object.keys(KIND_TABS) as HypothesisKind[];
-/** Where each kind opens: the system list on fresh proposals, ours on all of them with the status on every card. */
-const KIND_HOME: Record<HypothesisKind, HypothesisTab> = { system: "proposed", own: "mine" };
+/** Where each kind opens: ours on all of them with the status on every card, the history on what is still in work. */
+const KIND_HOME: Record<HypothesisKind, HypothesisTab> = { system: "accepted", own: "mine" };
 const LEVEL: Record<string, string> = { CRITICAL: "bg-negative-soft text-negative", WARNING: "bg-warning-soft text-warning", INFO: "bg-accent-soft text-accent" };
 
 
 export default async function Hypotheses({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const tab: HypothesisTab = TABS.includes(sp.tab as HypothesisTab) ? (sp.tab as HypothesisTab) : KINDS.includes(sp.kind as HypothesisKind) ? KIND_HOME[sp.kind as HypothesisKind] : "proposed";
+  const tab: HypothesisTab = TABS.includes(sp.tab as HypothesisTab) ? (sp.tab as HypothesisTab) : KINDS.includes(sp.kind as HypothesisKind) ? KIND_HOME[sp.kind as HypothesisKind] : "mine";
   const kind = kindOf(tab);
   const scope = SCOPES.includes(sp.scope as HypScope) ? (sp.scope as HypScope) : null;
   const [bundles, sites] = await Promise.all([
@@ -29,12 +29,10 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
     db.site.findMany({ where: { status: { not: "ARCHIVED" } }, orderBy: { domain: "asc" }, include: { bundles: true } }),
   ]);
   const bundle = bundles.find((b) => b.slug === sp.bundle) ?? null;
-  // `?site=domain` — one site (the site page link); `?top=10` — the week's top earners; `?group=site` — the list by site.
+  // `?site=domain` — one site (the site page link); `?group=site` — the list by site.
   const site = sp.site ? sites.find((s) => s.domain === sp.site) ?? null : null;
-  const top = sp.top === "10";
   const group = sp.group === "site";
-  const topIds = top ? await topSiteIds(10) : null;
-  const filter = { bundleSiteIds: bundle ? bundle.sites.map((s) => s.siteId) : null, bundleId: bundle?.id ?? null, siteId: site?.id ?? null, siteIds: topIds };
+  const filter = { bundleSiteIds: bundle ? bundle.sites.map((s) => s.siteId) : null, bundleId: bundle?.id ?? null, siteId: site?.id ?? null };
   const pageNo = Math.max(1, Number(sp.page) || 1);
   const [list, counts] = await Promise.all([hypothesesList({ tab, scope, ...filter, page: pageNo }), hypothesisCounts(filter)]);
   const domainOf = new Map(sites.map((s) => [s.id, s.domain]));
@@ -44,7 +42,7 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
     ? [...list.reduce((m, h) => { const k = h.siteId ?? ""; return m.set(k, [...(m.get(k) ?? []), h]); }, new Map<string, Row[]>())]
     : [["", [...list]]];
   const tabStatuses: Record<HypothesisTab, string[]> = {
-    proposed: ["PROPOSED"], accepted: ["ACCEPTED"], done: ["DONE", "REJECTED"], all: ["PROPOSED", "ACCEPTED", "DONE", "REJECTED"],
+    accepted: ["ACCEPTED"], done: ["DONE", "REJECTED"],
     test: ["TESTING"], work: ["ACCEPTED"], ready: ["DONE"], rejected: ["REJECTED"], mine: ["TESTING", "ACCEPTED", "DONE", "REJECTED"],
   };
   const ofKind = (source: string) => (kind === "own") === (source === "MANUAL");
@@ -60,10 +58,8 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
   const chip = (active: boolean) => cn("rounded-full border px-3 py-1 text-sm", active ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:bg-surface-hover");
   const tag = "rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted";
   const SUB: Record<HypothesisTab, string> = {
-    proposed: "Собираются каждую ночь из правил по дневной аналитике (бандлы, сайты, гео, сетки, форматы, источники, дилы) и из алертов. Сначала критичные, затем по ожидаемому эффекту в месяц",
-    accepted: "Принятые: базовое значение метрики зафиксировано за 14 дней до принятия. «Завершить» измерит её снова и покажет дельту",
+    accepted: "Взятые в работу до появления «Анализа»: базовое значение метрики зафиксировано за 14 дней до принятия. «Завершить» измерит её снова и покажет дельту",
     done: "Проверенные и отклонённые — история, что пробовали и что вышло",
-    all: "Все предложения системы, кроме неактуальных",
     test: "Наши гипотезы на тесте. База метрики — 14 дней до добавления; «Готово» измерит её снова и покажет дельту",
     work: "Наши гипотезы в работе",
     ready: "Наши готовые гипотезы с итогом по метрике",
@@ -73,10 +69,10 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <PageHeader title="Гипотезы" sub={`Что могло бы заработать больше или перестать терять — по бандлам, сайтам, гео, зонам, сеткам, форматам, дилам и источникам. Система предлагает, человек принимает, делает и проверяет · ${shown} ${shown === 1 ? "гипотеза" : shown < 5 ? "гипотезы" : "гипотез"}${impact ? ` · эффект на странице до ${fmtMoney(impact)}/мес` : ""}`}
+      <PageHeader title="Наши гипотезы" crumbs={[{ label: "Анализ", href: "/analysis" }]} sub={`Наши «если …, то …»: добавляем, делаем и проверяем по метрике до и после. Что исправить прямо сейчас — в «Анализе» · ${shown} ${shown === 1 ? "гипотеза" : shown < 5 ? "гипотезы" : "гипотез"}${impact ? ` · эффект на странице до ${fmtMoney(impact)}/мес` : ""}`}
         actions={<NewHypothesisButton bundles={bundles.map((b) => ({ id: b.id, title: b.title }))} sites={sites.map((s) => ({ id: s.id, domain: s.domain, bundleIds: s.bundles.map((b) => b.bundleId) }))} formats={Object.keys(FORMAT_LABEL)} />} />
       <nav className="flex flex-wrap gap-1 border-b border-border" aria-label="Чьи гипотезы">
-        {KINDS.map((k) => (
+        {KINDS.filter((k) => k === "own" || kind === "system" || counts.tabs.accepted + counts.tabs.done > 0).map((k) => (
           <Link key={k} href={href({ tab: KIND_HOME[k], kind: undefined, scope: undefined, page: undefined })} data-kind={k}
             className={cn("-mb-px border-b-2 px-3 py-2 text-sm font-medium", kind === k ? "border-accent text-accent" : "border-transparent text-muted hover:text-text")}>
             {KIND_LABEL[k]} <span className="text-faint">{counts.tabs[KIND_HOME[k]]}</span>
@@ -89,7 +85,6 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
         <Link href={href({ bundle: undefined })} className={chip(!bundle)}>Все бандлы</Link>
         {bundles.map((b) => <Link key={b.slug} href={href({ bundle: b.slug })} className={chip(bundle?.slug === b.slug)}>{b.title}</Link>)}
         <span className="mx-1 text-faint">|</span>
-        <Link href={href({ top: top ? undefined : "10", site: undefined, page: undefined })} className={chip(top)} title="Сайты с наибольшей выручкой за 7 дней" data-chip="top">Топ-10 сайтов</Link>
         {site && <Link href={href({ site: undefined, page: undefined })} className={chip(true)} data-chip="site">{site.domain} ×</Link>}
         <Link href={href({ group: group ? undefined : "site" })} className={chip(group)} data-chip="group">По сайтам</Link>
       </div>
@@ -97,10 +92,10 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
         <Link href={href({ scope: undefined, page: undefined })} className={chip(!scope)}>Все разрезы</Link>
         {SCOPES.map((s) => scopeCount(s) > 0 && <Link key={s} href={href({ scope: s, page: undefined })} className={chip(scope === s)}>{SCOPE_LABEL[s]} <span className="text-faint">{scopeCount(s)}</span></Link>)}
       </div>
-      <Section title={[KIND_LABEL[kind], TAB_LABEL[tab], scope && SCOPE_LABEL[scope], site?.domain, top && "топ-10 сайтов"].filter(Boolean).join(" · ")} sub={SUB[tab]}>
+      <Section title={[KIND_LABEL[kind], TAB_LABEL[tab], scope && SCOPE_LABEL[scope], site?.domain].filter(Boolean).join(" · ")} sub={SUB[tab]}>
         {list.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted"><FlaskConical className="size-6 text-faint" />
-            {tab === "proposed" ? "Предложений нет — всё в порядке или данных пока мало. Свою гипотезу можно добавить кнопкой выше" : kind === "own" ? "Своих гипотез здесь нет — добавьте кнопкой «Новая гипотеза»" : "Пока пусто"}</div>
+            {kind === "own" ? "Своих гипотез здесь нет — добавьте кнопкой «Новая гипотеза»" : "Пока пусто"}</div>
         ) : groups.map(([siteKey, items]) => (
           <div key={siteKey || "_"} className="-mx-5 border-t border-border/60 first:border-0">
           {group && <h3 className="bg-surface-2/60 px-5 py-1.5 text-xs font-medium text-muted" data-group={siteKey || "network"}>{siteKey ? <Link href={`/sites/${domainOf.get(siteKey) ?? siteKey}`} className="hover:text-accent">{domainOf.get(siteKey) ?? siteKey}</Link> : "Сеть, бандлы и система"} <span className="text-faint">{items.length}</span></h3>}
@@ -117,7 +112,7 @@ export default async function Hypotheses({ searchParams }: { searchParams: Promi
                     <Link href={`/hypotheses/${h.id}`} className="text-sm font-medium hover:text-accent" data-open>{h.title}</Link>
                     <span className={tag}>{SCOPE_LABEL[h.scope as HypScope] ?? h.scope}</span>
                     <span className={tag}>{SOURCE_LABEL[h.source]}</span>
-                    {h.source === "MANUAL" ? <span className={tag} data-own-status={h.status}>{OWN_STATUS_LABEL[h.status as OwnStatus] ?? STATUS_LABEL[h.status]}</span> : tab === "all" && <span className={tag}>{STATUS_LABEL[h.status]}</span>}
+                    {h.source === "MANUAL" ? <span className={tag} data-own-status={h.status}>{OWN_STATUS_LABEL[h.status as OwnStatus] ?? STATUS_LABEL[h.status]}</span> : <span className={tag}>{STATUS_LABEL[h.status]}</span>}
                     {h.bundle && <span className={tag}>{h.bundle.title}</span>}
                     {h.format && <span className={tag}>{FORMAT_LABEL[h.format] ?? h.format}</span>}
                     {h.countryCode && <span className={tag}>{h.countryCode}{typeof (h.evidence as Record<string, unknown> | null)?.tier === "number" ? ` · T${(h.evidence as Record<string, unknown>).tier}` : ""}</span>}

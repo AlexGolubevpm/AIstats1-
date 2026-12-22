@@ -1,90 +1,27 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildNetwork, D1, D2 } from "@tests/factories/network";
-import { collectCandidates, hypothesesList, hypothesisCounts, siteHypotheses, topHypotheses, topSiteIds } from "@/server/queries/hypotheses";
-import { createHypothesis, generateHypotheses, hypothesisFromAlert, measureMetric, setHypothesisStatus, setOwnStatus, updateHypothesis } from "@/server/services/hypotheses";
+import { hypothesesList, hypothesisCounts, siteHypotheses } from "@/server/queries/hypotheses";
+import { createHypothesis, measureMetric, retireSystemProposals, setHypothesisStatus, setOwnStatus, updateHypothesis } from "@/server/services/hypotheses";
 import { RuleError } from "@/server/domain/errors";
 import { resetDb, testDb } from "./helpers";
 
 const db = testDb();
 let net: Awaited<ReturnType<typeof buildNetwork>>;
 const TODAY = "2026-09-22";
-const alertData = { rule: "loss_geo", entityKey: "site:s1|country:JP", level: "CRITICAL" as const, title: "Убыточное гео JP на one.test",
-  message: "За 7 дней выручка $20.00 при расходе $24.00 (ROMI -16.7%).", link: "/sites/one.test?by=geo", siteId: "s1", moneyAtRisk: "4", payload: { action: "Снизить закупку гео или поднять флор." } };
 
 beforeEach(async () => { await resetDb(); net = await buildNetwork(db); });
 
-describe("candidates over the factory network", () => {
-  it("collects alerts and rules: the invisible zone, free places and the alert's hypothesis", async () => {
-    const a = await db.alert.create({ data: alertData });
-    const list = await collectCandidates(TODAY);
-    const keys = list.map((c) => `${c.ruleKey}|${c.objectKey}`);
-    expect(keys).toContain(`loss_geo|site:s1|country:JP`);
-    expect(list.find((c) => c.ruleKey === "loss_geo")).toMatchObject({ source: "ALERT", alertId: a.id, siteId: "s1", countryCode: "JP" });
-    expect(keys).toContain(`invisible_zone|zone:${net.zone.id}`); // 6 000 views of 60 000 impressions over the week
-    expect(keys.some((k) => k.startsWith("free_places|"))).toBe(true); // every factory site has free places
-    expect(list[0].level).toBe("CRITICAL");
-    expect(list.every((c) => c.hypothesis && c.title && c.link)).toBe(true);
-  });
-
-  it("site below bundle: a third JAV site earning a tenth per load shows up with the bundle median as evidence", async () => {
-    const s4 = await db.site.create({ data: { id: "s4", domain: "four.test", title: "Four", adsgSiteId: 4 } });
-    await db.bundleSite.create({ data: { bundleId: net.jav.id, siteId: s4.id } });
-    for (const date of [D1, D2]) await db.factRevenueGeo.create({ data: { date, siteId: s4.id, networkId: net.net.id, countryCode: "JP", device: "DESKTOP", pageLoads: 60_000, impsOwn: 50_000, revenueReported: "6" } });
-    // s1 and s2 earn $1 per 1000 loads (factory), s4 $0.1: well under 75% of the median.
-    for (const date of [D1, D2]) for (const siteId of ["s1", "s2"]) await db.factRevenueGeo.updateMany({ where: { date, siteId, countryCode: "JP" }, data: { pageLoads: 30_000 } });
-    const list = await collectCandidates(TODAY);
-    const h = list.find((c) => c.ruleKey === "site_below_bundle" && c.siteId === "s4");
-    expect(h).toBeDefined();
-    expect(h).toMatchObject({ bundleId: net.jav.id, scope: "site", metric: "rev_per_1k" });
-    expect(Number(h!.evidence.revPer1k)).toBeCloseTo(0.1, 3);
-  });
-});
-
-describe("generateHypotheses", () => {
-  it("stores proposals once, refreshes them on the next run, expires the ones that vanish and brings them back", async () => {
-    const first = await generateHypotheses(db, TODAY);
-    expect(first.created).toBeGreaterThan(0);
-    expect(first.refreshed).toBe(0);
-    const n1 = await db.hypothesis.count();
-    const second = await generateHypotheses(db, TODAY);
-    expect(second).toMatchObject({ created: 0, refreshed: n1, expired: 0 });
-    expect(await db.hypothesis.count()).toBe(n1);
-    // The zone stops being invisible: its proposal expires; when the data comes back, it is proposed again.
-    await db.factRevenueZone.updateMany({ where: { zoneId: net.zone.id }, data: { views: 50_000 } });
-    await generateHypotheses(db, TODAY);
-    const zone = await db.hypothesis.findUniqueOrThrow({ where: { ruleKey_objectKey: { ruleKey: "invisible_zone", objectKey: `zone:${net.zone.id}` } } });
-    expect(zone.status).toBe("EXPIRED");
-    await db.factRevenueZone.updateMany({ where: { zoneId: net.zone.id }, data: { views: 6_000 } });
-    await generateHypotheses(db, TODAY);
-    expect((await db.hypothesis.findUniqueOrThrow({ where: { id: zone.id } })).status).toBe("PROPOSED");
-  });
-
-  it("a rejected proposal stays quiet for 30 days, then returns; an accepted one keeps its text but gets fresh numbers", async () => {
-    await generateHypotheses(db, TODAY);
-    const zone = await db.hypothesis.findUniqueOrThrow({ where: { ruleKey_objectKey: { ruleKey: "invisible_zone", objectKey: `zone:${net.zone.id}` } } });
-    await setHypothesisStatus(db, zone.id, "REJECTED", "баннер и так ниже фолда по дизайну", TODAY);
-    await generateHypotheses(db, TODAY);
-    expect((await db.hypothesis.findUniqueOrThrow({ where: { id: zone.id } })).status).toBe("REJECTED");
-    await db.hypothesis.update({ where: { id: zone.id }, data: { closedAt: new Date(Date.now() - 31 * 86_400_000) } });
-    await generateHypotheses(db, TODAY);
-    expect((await db.hypothesis.findUniqueOrThrow({ where: { id: zone.id } })).status).toBe("PROPOSED");
-    await setHypothesisStatus(db, zone.id, "ACCEPTED", null, TODAY);
-    await db.hypothesis.update({ where: { id: zone.id }, data: { hypothesis: "моя формулировка" } });
-    await db.factRevenueZone.updateMany({ where: { zoneId: net.zone.id }, data: { revenueReported: "2.4" } });
-    await generateHypotheses(db, TODAY);
-    const after = await db.hypothesis.findUniqueOrThrow({ where: { id: zone.id } });
-    expect(after.status).toBe("ACCEPTED");
-    expect(after.hypothesis).toBe("моя формулировка");
-    expect((after.evidence as { revenue: number }).revenue).toBeCloseTo(2.4, 2); // the factory zone has one day of facts, now at $2.40
-  });
-
-  it("an alert is one hypothesis whether the night or the button made it; the alert that is already there is not duplicated", async () => {
-    const a = await db.alert.create({ data: alertData });
-    const id = await hypothesisFromAlert(db, a.id, TODAY);
-    expect(await hypothesisFromAlert(db, a.id, TODAY)).toBe(id);
-    await generateHypotheses(db, TODAY);
-    expect(await db.hypothesis.count({ where: { ruleKey: "loss_geo" } })).toBe(1);
-    expect((await db.hypothesis.findUniqueOrThrow({ where: { id } })).source).toBe("ALERT");
+describe("the end of system proposals (ADR 0033)", () => {
+  it("open proposals of the old rules and alerts leave the list; what is in work, finished or ours stays; the second run changes nothing", async () => {
+    const mk = (source: "AUTO" | "ALERT" | "MANUAL", status: "PROPOSED" | "ACCEPTED" | "DONE" | "TESTING", objectKey: string) =>
+      db.hypothesis.create({ data: { source, status, ruleKey: source === "MANUAL" ? null : "site_loss", objectKey: source === "MANUAL" ? null : objectKey, scope: "site", siteId: "s1", title: objectKey, hypothesis: "если так, то этак" } });
+    const [auto, alert, work, done, own] = [await mk("AUTO", "PROPOSED", "a"), await mk("ALERT", "PROPOSED", "b"), await mk("AUTO", "ACCEPTED", "c"), await mk("AUTO", "DONE", "d"), await mk("MANUAL", "TESTING", "e")];
+    expect(await retireSystemProposals(db)).toBe(2);
+    const status = async (id: string) => (await db.hypothesis.findUniqueOrThrow({ where: { id } })).status;
+    expect(await Promise.all([auto, alert, work, done, own].map((h) => status(h.id)))).toEqual(["EXPIRED", "EXPIRED", "ACCEPTED", "DONE", "TESTING"]);
+    expect(await retireSystemProposals(db)).toBe(0);
+    expect((await hypothesesList({ tab: "accepted" })).map((h) => h.id)).toEqual([work.id]);
+    expect((await hypothesesList({ tab: "done" })).map((h) => h.id)).toEqual([done.id]);
   });
 });
 
@@ -182,40 +119,17 @@ describe("own hypotheses and statuses", () => {
     expect(await measureMetric(db, { ...base, metric: "margin", countryCode: "JP" }, "2026-09-20", "2026-09-21")).toEqual({ value: null, days: 0 }); // no object
   });
 
-  it("the page list filters by tab, scope and bundle; counts and the overview top follow", async () => {
-    await generateHypotheses(db, TODAY);
+  it("the page list filters by tab, scope, bundle and site; counts follow; the site page shows what is open", async () => {
     const own = await createHypothesis(db, { title: "Своя", hypothesis: "Если сделать X, то будет Y", bundleId: net.hentai.id, impactMonth: "9999" });
-    const proposed = await hypothesesList({ tab: "proposed" });
-    expect(proposed.some((h) => h.id === own)).toBe(false); // ours are not system proposals
-    expect(proposed.every((h) => h.source !== "MANUAL")).toBe(true);
-    expect((await hypothesesList({ tab: "test" })).map((h) => h.id)).toEqual([own]);
-    expect((await hypothesesList({ tab: "mine" })).map((h) => h.id)).toEqual([own]);
-    expect(await hypothesesList({ tab: "all" })).toHaveLength(proposed.length);
-    expect(proposed.every((h) => h.status === "PROPOSED")).toBe(true);
-    const zones = await hypothesesList({ tab: "proposed", scope: "zone" });
-    expect(zones.length).toBeGreaterThan(0); expect(zones.every((h) => h.scope === "zone")).toBe(true);
-    const hentai = await hypothesesList({ tab: "mine", bundleSiteIds: ["s2", "s3"], bundleId: net.hentai.id });
-    expect(hentai.some((h) => h.id === own)).toBe(true);
-    expect(hentai.every((h) => h.bundleId === net.hentai.id || ["s2", "s3"].includes(h.siteId ?? ""))).toBe(true);
+    const s1 = await createHypothesis(db, { title: "Баннеры", hypothesis: "Если сделать X, то будет Y", siteId: "s1", format: "BANNER" });
+    expect((await hypothesesList({ tab: "test" })).map((h) => h.id).sort()).toEqual([own, s1].sort());
+    expect((await hypothesesList({ tab: "mine", scope: "format" })).map((h) => h.id)).toEqual([s1]);
+    expect((await hypothesesList({ tab: "mine", bundleSiteIds: ["s2", "s3"], bundleId: net.hentai.id })).map((h) => h.id)).toEqual([own]);
+    expect((await hypothesesList({ tab: "mine", siteId: "s1" })).map((h) => h.id)).toEqual([s1]);
     const counts = await hypothesisCounts({});
-    expect(counts.tabs.proposed).toBe(proposed.length); expect(counts.tabs.accepted).toBe(0);
-    expect(counts.tabs.test).toBe(1); expect(counts.tabs.mine).toBe(1); expect(counts.tabs.work).toBe(0);
-    expect((await topHypotheses(1))[0].id).toBe(proposed.sort((a, b) => Number(b.impactMonth ?? 0) - Number(a.impactMonth ?? 0))[0].id); // the overview top: system proposals by effect
-  });
-
-  it("one site, a list of sites (the top-10 chip) and the site page block", async () => {
-    await generateHypotheses(db, TODAY);
-    const s1 = await hypothesesList({ tab: "proposed", siteId: "s1" });
-    expect(s1.length).toBeGreaterThan(0); expect(s1.every((h) => h.siteId === "s1")).toBe(true);
-    expect(s1.some((h) => h.ruleKey === "invisible_zone")).toBe(true);
-    const two = await hypothesesList({ tab: "proposed", siteIds: ["s2", "s3"] });
-    expect(two.every((h) => h.siteId === "s2" || h.siteId === "s3")).toBe(true);
-    expect((await hypothesisCounts({ siteId: "s1" })).tabs.proposed).toBe(s1.total);
-    // Top earners of the week: s2 is in two bundles but counts once; the limit cuts the list.
-    const top = await topSiteIds(2, TODAY);
-    expect(top).toHaveLength(2); expect(new Set(top).size).toBe(2);
-    expect((await topSiteIds(10, TODAY)).length).toBeLessThanOrEqual(3);
-    const block = await siteHypotheses("s1", 2);
-    expect(block.length).toBeLessThanOrEqual(2); expect(block.every((h) => h.siteId === "s1" && ["PROPOSED", "TESTING", "ACCEPTED"].includes(h.status))).toBe(true);
+    expect(counts.tabs).toMatchObject({ test: 2, mine: 2, work: 0, accepted: 0, done: 0 });
+    expect((await siteHypotheses("s1", 2)).map((h) => h.id)).toEqual([s1]);
+    await setOwnStatus(db, s1, "REJECTED");
+    expect(await siteHypotheses("s1")).toEqual([]);
   });
 });

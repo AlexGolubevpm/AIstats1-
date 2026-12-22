@@ -18,7 +18,10 @@ import { periodFromParams } from "@/lib/period";
 import { db } from "@/server/db";
 import { D, costCoverage, dailyTotals, kpis } from "@/server/queries/common";
 import { OWN_STATUS_LABEL, SCOPE_LABEL, SOURCE_LABEL, STATUS_LABEL, type HypScope, type OwnStatus } from "@/server/domain/hypotheses";
+import { analysis } from "@/server/queries/analysis";
 import { siteHypotheses } from "@/server/queries/hypotheses";
+import { openTaskTitles } from "@/server/queries/tasks";
+import { FindingList, signed } from "@/components/pages/findings";
 import { costSplitDaily, devicesTable, formatFillDaily, formatsTable, hoursTable, networksTable, peerMedians, revenueSplitDaily, siteDataQuality, siteGeoWithNetworks, sourcesTable, techTable, zonesTable, type SplitBy } from "@/server/queries/reports";
 import { colorFor, pivot } from "@/lib/charts";
 import { eachDay } from "@/lib/period";
@@ -26,7 +29,7 @@ import { fmtPercent } from "@/lib/format";
 import type { KpiCompare } from "@/components/data/kpi-row";
 import { TierChips } from "@/components/pages/tier-chips";
 import { SnoozeButton } from "../../alerts/snooze";
-import { HypothesisActions, OwnStatusSwitch, ToHypothesisButton } from "../../hypotheses/client";
+import { HypothesisActions, OwnStatusSwitch } from "../../hypotheses/client";
 
 type Props = { params: Promise<{ domain: string }>; searchParams: Promise<Record<string, string | undefined>> };
 const TABS = [{ id: "zones", label: "Зоны" }, { id: "formats", label: "Форматы" }, { id: "networks", label: "Сетки" }, { id: "geo", label: "Гео" }, { id: "devices", label: "Девайсы" },
@@ -75,16 +78,17 @@ export default async function SitePage({ params, searchParams }: Props) {
   const scope = { siteIds: [site.id] };
   const now = new Date();
   const trend = sp.trend === "1";
-  const [k, daily, allAlerts, coverage, dealFacts, hyps, peers, quality] = await Promise.all([
+  const [k, daily, allAlerts, coverage, dealFacts, hyps, report, inTasks, peers, quality] = await Promise.all([
     kpis(p, scope), dailyTotals(p, scope),
     db.alert.findMany({ where: { siteId: site.id, resolvedAt: null }, orderBy: [{ level: "desc" }, { moneyAtRisk: "desc" }] }),
     costCoverage(p, scope),
     db.factFixDeal.groupBy({ by: ["dealId", "revenueState"], where: { siteId: site.id, date: { gte: D(p.from), lte: D(p.to) } },
       _sum: { revenue: true, impsOwn: true, impsReported: true } }),
-    siteHypotheses(site.id),
+    siteHypotheses(site.id), analysis(), openTaskTitles(),
     peerMedians(p, site.id),
     siteDataQuality(p, site),
   ]);
+  const found = report.sites.find((x) => x.id === site.id) ?? null;
   // Peers line under the comparable KPIs: green when ≥ the bundle median, red when more than 20% under it (docs 06 «Пороги подсветки»).
   const cmp = (own: number | null, b: number | null, nw: number | null, f: (v: number) => string, higherBetter = true): KpiCompare[keyof KpiCompare] => {
     if (b == null && nw == null) return null;
@@ -102,8 +106,6 @@ export default async function SitePage({ params, searchParams }: Props) {
   // «Принято к сведению» hides an alert here as on /alerts; the header says how many are hidden.
   const alerts = allAlerts.filter((a) => !(a.snoozedUntil && a.snoozedUntil > now));
   const hiddenAlerts = allAlerts.length - alerts.length;
-  const inHypotheses = new Set((await db.hypothesis.findMany({ where: { siteId: site.id, status: { in: ["PROPOSED", "ACCEPTED"] }, source: "ALERT" }, select: { ruleKey: true, objectKey: true } }))
-    .map((h) => `${h.ruleKey}|${h.objectKey}`));
   // A zone with an open «мёртвая зона» alert wears the badge whatever the chosen period shows.
   const deadZoneAlerts = new Set(allAlerts.filter((a) => a.rule === "dead_zone").map((a) => a.entityKey.replace(/^zone:/, "")));
   // Every deal that is on the site or earned on it in the period — so the fix-deal money in the KPIs is always explained
@@ -220,14 +222,19 @@ export default async function SitePage({ params, searchParams }: Props) {
                     <AlertBadge level={a.level} title={a.title} message={a.message} link={a.link}
                       meta={<>{action && <span className="text-fg">{action} </span>}с {fmtDate(a.firstSeenAt)}{Number(a.moneyAtRisk) > 0 && <> · под риском {fmtMoney(Number(a.moneyAtRisk))}{estimate && " (оценка)"}</>}</>} />
                   </div>
-                  <div className="flex shrink-0 items-center gap-1 pl-12 pb-1 sm:pl-0 sm:pt-2.5 sm:pb-0"><ToHypothesisButton alertId={a.id} exists={inHypotheses.has(`${a.rule}|${a.entityKey}`)} /><SnoozeButton id={a.id} snoozed={false} /></div>
+                  <div className="flex shrink-0 items-center gap-1 pl-12 pb-1 sm:pl-0 sm:pt-2.5 sm:pb-0"><SnoozeButton id={a.id} snoozed={false} /></div>
                 </li>
               );
             })}</ul>)}
           </Section>
         )}
+        {found && (
+          <Section title={`Анализ · ${found.findings.length}`} sub={`Ротация минус закупка ${signed(found.net)} в день${found.gain > 0 ? `, можно добавить ${signed(found.gain)}` : ""}`} actions={<Link href="/analysis" className="text-sm text-accent hover:underline">Весь анализ →</Link>}>
+            {found.findings.length ? <FindingList items={found.findings} inTasks={inTasks} showSite={false} /> : <p className="py-4 text-center text-sm text-muted">Проблемных зон на сайте нет</p>}
+          </Section>
+        )}
         {hyps.length > 0 && (
-          <Section title={`Гипотезы сайта · ${hyps.length}`} sub="Что система предлагает попробовать на этом сайте, и наши гипотезы на тесте и в работе" actions={<Link href={`/hypotheses?site=${encodeURIComponent(site.domain)}`} className="text-sm text-accent hover:underline">Все гипотезы сайта →</Link>}>
+          <Section title={`Гипотезы сайта · ${hyps.length}`} sub="Наши гипотезы на тесте и в работе" actions={<Link href={`/hypotheses?site=${encodeURIComponent(site.domain)}`} className="text-sm text-accent hover:underline">Все гипотезы сайта →</Link>}>
             <ul className="-mx-5 divide-y divide-border/60" data-testid="site-hypotheses">{hyps.map((h) => (
               <li key={h.id} className="flex flex-col gap-2 px-5 py-2.5 sm:flex-row sm:items-start">
                 <div className="flex min-w-0 flex-1 gap-3">

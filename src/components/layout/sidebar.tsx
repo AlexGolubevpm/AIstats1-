@@ -4,7 +4,7 @@
 // 2 h, red when the last run failed.
 import {
   ArrowLeftRight, BarChart3, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, Globe, LayoutDashboard, Layers, LogOut, Menu, Moon, Settings,
-  FlaskConical, KanbanSquare, LayoutGrid, Megaphone, ShieldAlert, ShoppingCart, Sun, TrendingUp, TriangleAlert, X,
+  ScanSearch, KanbanSquare, LayoutGrid, Megaphone, ShieldAlert, ShoppingCart, Sun, TrendingUp, TriangleAlert, X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -17,7 +17,7 @@ import { logoutAction } from "@/server/actions/auth";
 
 export interface SidebarProps {
   bundles: { slug: string; title: string; color: string }[];
-  counts: { alerts: number; deals: number; hypotheses: number; tasks: number; dmca: number; leads: number };
+  counts: { alerts: number; deals: number; tasks: number; dmca: number; leads: number };
   freshness: { source: string; label: string; lastOk: string | null; failed: boolean }[];
   mcpConnected: boolean;
 }
@@ -33,7 +33,7 @@ const NAV = [
   { href: "/deals", label: "Фикс-дилы", icon: ArrowLeftRight, count: "deals" as const },
   { href: "/inventory", label: "Форматы", icon: LayoutGrid },
   { href: "/alerts", label: "Алерты", icon: TriangleAlert, count: "alerts" as const },
-  { href: "/hypotheses", label: "Гипотезы", icon: FlaskConical, count: "hypotheses" as const },
+  { href: "/analysis", label: "Анализ", icon: ScanSearch, also: ["/hypotheses"] },
   { href: "/tasks", label: "Задачи", icon: KanbanSquare, count: "tasks" as const },
   { href: "/leads", label: "Заявки", icon: Megaphone, count: "leads" as const },
   { href: "/complaints", label: "DMCA", icon: ShieldAlert, count: "dmca" as const },
@@ -60,6 +60,8 @@ export function Sidebar({ bundles, counts, freshness, mcpConnected }: SidebarPro
     try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
   };
   const isActive = (href: string) => path === href || path.startsWith(`${href}/`);
+  /** «Наши гипотезы» open from «Анализ» and belong to it. */
+  const active = (n: { href: string; also?: string[] }) => [n.href, ...(n.also ?? [])].some(isActive);
   const item = (active: boolean) => cn("flex h-9 items-center gap-3 rounded-lg px-3 text-sm transition-colors",
     active ? "bg-accent-soft font-medium text-accent" : "text-muted hover:bg-surface-hover hover:text-text", collapsed && "justify-center px-0");
 
@@ -85,7 +87,7 @@ export function Sidebar({ bundles, counts, freshness, mcpConnected }: SidebarPro
           const Icon = n.icon;
           const count = n.count ? counts[n.count] : 0;
           const link = (
-            <Link href={n.href} className={item(isActive(n.href))} aria-current={isActive(n.href) ? "page" : undefined}>
+            <Link href={n.href} className={item(active(n))} aria-current={active(n) ? "page" : undefined}>
               <Icon className="size-[18px] shrink-0" />
               {!collapsed && <span className="flex-1">{n.label}</span>}
               {!collapsed && count > 0 && <span className="num rounded-full bg-negative-soft px-1.5 text-[11px] font-medium text-negative">{count}</span>}

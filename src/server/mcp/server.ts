@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { MCP_VIEWS, SqlRejected } from "./sql-guard";
-import { getAlerts, getAsgRaw, getDeals, getForecast, getHypotheses, getRuns, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, RAW_CUTS, ToolError } from "./tools";
+import { getAlerts, getAnalysis, getAsgRaw, getDeals, getForecast, getHypotheses, getRuns, getTasks, getNetworkMatrix, getPnl, getZones, queryTool, RAW_CUTS, ToolError } from "./tools";
 
 export const INSTRUCTIONS = `TubeStat — маржа по сети тьюб-сайтов. Только чтение. Все деньги в USD.
 Правила анализа:
@@ -89,8 +89,12 @@ export async function createMcpServer(): Promise<McpServer> {
       site: z.string().optional().describe("домен"), period: z.string().optional() },
     annotations: ro,
   }, wrap("get_tasks", getTasks));
+  server.registerTool("get_analysis", {
+    description: "«Анализ», как на странице /analysis: где сеть теряет деньги и что поставить вместо. Средние за день за последние 7 полных дней: ротация, закупка, итог по сети, бандлам и сайтам; ставки по уровням HQ/MQ/LQ (сколько приносят 1000 визитов, текущая и какую держать); форматы с ценой сейчас и целевой; проблемные зоны с действием и эффектом $ в день.",
+    inputSchema: { bundle: z.string().optional().describe("слаг бандла"), site: z.string().optional().describe("домен") }, annotations: ro,
+  }, wrap("get_analysis", getAnalysis));
   server.registerTool("get_hypotheses", {
-    description: "Гипотезы: что могло бы заработать больше или перестать терять — предложенные системой (ночные правила по дневной аналитике и алерты), из алертов и свои. Статус, ожидаемый эффект $/мес, метрика проверки, база и итог. По умолчанию — предложенные.",
+    description: "Гипотезы команды: статус, ожидаемый эффект $/мес, метрика проверки, база и итог. По умолчанию — на тесте и в работе. Система гипотез больше не предлагает: проблемные зоны — в get_analysis.",
     inputSchema: { status: z.enum(["PROPOSED", "TESTING", "ACCEPTED", "DONE", "REJECTED", "EXPIRED"]).optional(), bundle: z.string().optional().describe("слаг бандла"), site: z.string().optional().describe("домен"),
       scope: z.enum(["bundle", "site", "geo", "zone", "network", "format", "deal", "source", "system"]).optional() }, annotations: ro,
   }, wrap("get_hypotheses", getHypotheses));

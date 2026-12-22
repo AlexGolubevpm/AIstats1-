@@ -1,59 +1,23 @@
-// Hypotheses on the database: the nightly generation (rules + alerts → stored proposals), the owner's
-// own hypotheses, status changes and the measurement of a result. docs/product/03-pages.md#hypotheses, ADR 0013.
+// Hypotheses on the database: the owner's own ones, status changes and the measurement of a result.
+// docs/product/03-pages.md#hypotheses, ADR 0013 and 0033.
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import { RuleError, parseDecimal } from "@/server/domain/errors";
-import { METRICS, OWN_STATUSES, OWN_STATUS_LABEL, type HypScope, type HypothesisCandidate, type Metric, type OwnStatus } from "@/server/domain/hypotheses";
-import { collectCandidates } from "@/server/queries/hypotheses";
+import { METRICS, OWN_STATUSES, OWN_STATUS_LABEL, type HypScope, type Metric, type OwnStatus } from "@/server/domain/hypotheses";
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const isoOf = (x: Date) => x.toISOString().slice(0, 10);
 const DAY = 86_400_000;
 const addDays = (s: string, n: number) => isoOf(new Date(d(s).getTime() + n * DAY));
-/** A rejected proposal stays silent this long before the rules may raise it again. */
-export const REJECT_QUIET_DAYS = 30;
 /** Baseline and result are both measured over this many days. */
 export const MEASURE_DAYS = 14;
 export const MIN_MEASURE_DAYS = 7;
 
-const fields = (c: HypothesisCandidate) => ({
-  scope: c.scope, level: c.level, title: c.title, hypothesis: c.hypothesis, evidence: c.evidence as never, impactMonth: c.impactMonth.toFixed(4), link: c.link, metric: c.metric,
-  alertId: c.alertId ?? null, siteId: c.siteId ?? null, bundleId: c.bundleId ?? null, format: (c.format as never) ?? null, zoneId: c.zoneId ?? null,
-  networkId: c.networkId ?? null, countryCode: c.countryCode ?? null, sourceSlug: c.sourceSlug ?? null, dealId: c.dealId ?? null,
-});
-
 /**
- * Nightly (and on worker start): every candidate becomes or refreshes a stored hypothesis.
- * New → PROPOSED; known → evidence, effect and lastSeenAt refreshed, status kept; a PROPOSED one the
- * rules no longer produce → EXPIRED (back to PROPOSED when it returns); REJECTED stays quiet 30 days.
+ * The system's proposals of the old rules leave the list (ADR 0033): open ones become EXPIRED, those in work
+ * or finished stay with their history. Part of `derive`, so it needs no migration and is safe to repeat.
  */
-export async function generateHypotheses(db: PrismaClient, today = isoOf(new Date())): Promise<{ created: number; refreshed: number; expired: number }> {
-  const candidates = await collectCandidates(today);
-  const now = new Date();
-  const known = await db.hypothesis.findMany({ where: { ruleKey: { not: null } }, select: { id: true, ruleKey: true, objectKey: true, status: true, closedAt: true } });
-  const byKey = new Map(known.map((h) => [`${h.ruleKey}|${h.objectKey}`, h]));
-  let created = 0, refreshed = 0;
-  const seen = new Set<string>();
-  for (const c of candidates) {
-    const key = `${c.ruleKey}|${c.objectKey}`;
-    seen.add(key);
-    const cur = byKey.get(key);
-    if (!cur) {
-      await db.hypothesis.create({ data: { source: c.source, status: "PROPOSED", ruleKey: c.ruleKey, objectKey: c.objectKey, ...fields(c), firstSeenAt: now, lastSeenAt: now } });
-      created++;
-      continue;
-    }
-    const quiet = cur.status === "REJECTED" && cur.closedAt && now.getTime() - cur.closedAt.getTime() < REJECT_QUIET_DAYS * DAY;
-    const reopen = cur.status === "EXPIRED" || (cur.status === "REJECTED" && !quiet);
-    // Accepted and done ones keep their text: the owner is working from it. Their numbers still move.
-    const data = cur.status === "ACCEPTED" || cur.status === "DONE"
-      ? { evidence: c.evidence as never, impactMonth: c.impactMonth.toFixed(4), lastSeenAt: now }
-      : { ...fields(c), source: c.source, lastSeenAt: now, ...(reopen ? { status: "PROPOSED" as const, closedAt: null, firstSeenAt: now } : {}) };
-    await db.hypothesis.update({ where: { id: cur.id }, data });
-    refreshed++;
-  }
-  const gone = known.filter((h) => h.status === "PROPOSED" && !seen.has(`${h.ruleKey}|${h.objectKey}`)).map((h) => h.id);
-  if (gone.length) await db.hypothesis.updateMany({ where: { id: { in: gone } }, data: { status: "EXPIRED", closedAt: now } });
-  return { created, refreshed, expired: gone.length };
+export async function retireSystemProposals(db: PrismaClient): Promise<number> {
+  return (await db.hypothesis.updateMany({ where: { source: { in: ["AUTO", "ALERT"] }, status: "PROPOSED" }, data: { status: "EXPIRED", closedAt: new Date() } })).count;
 }
 
 export interface HypothesisInput {
@@ -190,22 +154,6 @@ export async function setHypothesisStatus(db: PrismaClient, id: string, to: Hypo
   }
   await db.hypothesis.update({ where: { id }, data });
   await db.auditLog.create({ data: { entity: "Hypothesis", entityId: id, field: "status", before: h.status, after: to, reason: note?.trim() || null } });
-}
-
-/** A hypothesis from an alert, by hand (the nightly run makes the same one; this is for "now"). */
-export async function hypothesisFromAlert(db: PrismaClient, alertId: string, today = isoOf(new Date())): Promise<string> {
-  const a = await db.alert.findUniqueOrThrow({ where: { id: alertId } });
-  const existing = await db.hypothesis.findUnique({ where: { ruleKey_objectKey: { ruleKey: a.rule, objectKey: a.entityKey } } });
-  if (existing) {
-    if (existing.status === "EXPIRED" || existing.status === "REJECTED") await setHypothesisStatus(db, existing.id, "PROPOSED", null, today);
-    return existing.id;
-  }
-  const { fromAlert } = await import("@/server/domain/hypotheses");
-  const domain = a.siteId ? (await db.site.findUnique({ where: { id: a.siteId } }))?.domain ?? null : null;
-  const c = fromAlert({ id: a.id, rule: a.rule, entityKey: a.entityKey, level: a.level, title: a.title, message: a.message, link: a.link, siteId: a.siteId, domain,
-    moneyAtRisk: Number(a.moneyAtRisk), action: typeof (a.payload as Record<string, unknown>)?.action === "string" ? String((a.payload as Record<string, unknown>).action) : null });
-  const h = await db.hypothesis.create({ data: { source: "ALERT", status: "PROPOSED", ruleKey: c.ruleKey, objectKey: c.objectKey, ...fields(c) } });
-  return h.id;
 }
 
 type Measured = { id: string; metric: string | null; siteId: string | null; bundleId: string | null; countryCode: string | null; zoneId: string | null; networkId: string | null; format: string | null; sourceSlug: string | null; dealId: string | null };

@@ -8,6 +8,7 @@
 import Decimal from "decimal.js";
 import { Prisma, type PrismaClient } from "@/generated/prisma/client";
 import type { Config } from "@/server/config";
+import { parseBidFile } from "@/server/domain/analysis";
 import { RuleError } from "@/server/domain/errors";
 import { AsgError, type AsgRow } from "@/server/ingest/adspyglass/client";
 import {
@@ -305,6 +306,39 @@ export async function saveBid(db: PrismaClient, i: BidInput): Promise<void> {
   const data = { cpm: cpm.toFixed(4), loadsPerVisit: lpv.toFixed(2) };
   const row = prev ? await db.bidRate.update({ where: { id: prev.id }, data }) : await db.bidRate.create({ data: { ...where, ...data } });
   await db.auditLog.create({ data: { entity: "BidRate", entityId: row.id, field: `${i.sourceSlug} T${i.tier}`, before: prev ? `$${prev.cpm} / 1000` : null, after: `$${data.cpm} / 1000 с ${i.validFrom}, ${data.loadsPerVisit} загр./визит` } });
+}
+export interface BidsImport { sourceSlug: string; validFrom: string; text: string }
+/**
+ * The bids of the exchange's cabinet for many sites at once (ADR 0033): HQ → tier 1, MQ → tier 2, LQ → tiers 3–5,
+ * from `validFrom`. Loads per visit come from the loaded spend of the last 30 days (its «uniques» are visits);
+ * a site without it keeps the figure of its previous bid, or 1. A line that cannot be read is reported, the rest is saved.
+ */
+export async function importBids(db: PrismaClient, i: BidsImport): Promise<{ sites: number; errors: string[] }> {
+  if (!(await db.costSource.findUnique({ where: { slug: i.sourceSlug } }))) throw new RuleError("sourceSlug", "Выберите источник", "sourceSlug");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(i.validFrom)) throw new RuleError("validFrom", "Дата начала", "validFrom");
+  const { rows, errors } = parseBidFile(i.text);
+  const byDomain = new Map((await db.site.findMany({ select: { id: true, domain: true } })).map((s) => [s.domain, s.id]));
+  const out = errors.map((e) => `строка ${e.line}: ${e.reason}`), good = rows.filter((r) => byDomain.has(r.domain));
+  for (const r of rows) if (!byDomain.has(r.domain)) out.push(`${r.domain}: нет такого сайта`);
+  if (!good.length) throw new RuleError("text", out.length ? out.slice(0, 5).join("; ") : "В таблице нет строк", "text");
+  const since = new Date(D(i.validFrom).getTime() - 30 * 86_400_000), validFrom = D(i.validFrom);
+  await db.$transaction(async (tx) => {
+    for (const r of good) {
+      const siteId = byDomain.get(r.domain)!;
+      const [perVisit] = await tx.$queryRaw<{ v: number | null }[]>`
+        SELECT (SUM(f."pageLoads")::float8 / NULLIF(SUM(c.visits), 0)) v FROM "FactTrafficSource" f
+        JOIN (SELECT date, SUM("uniquesBought")::float8 visits FROM "FactCost" WHERE "siteId" = ${siteId} AND "sourceSlug" = ${i.sourceSlug} AND origin = 'IMPORT' AND date >= ${since} GROUP BY 1) c ON c.date = f.date
+        WHERE f."siteId" = ${siteId} AND f."sourceSlug" = ${i.sourceSlug}`;
+      const last = await tx.bidRate.findFirst({ where: { siteId, sourceSlug: i.sourceSlug }, orderBy: { validFrom: "desc" } });
+      const loadsPerVisit = perVisit?.v ? Math.min(9999, perVisit.v).toFixed(2) : last ? last.loadsPerVisit.toFixed(2) : "1.00";
+      for (const [k, tiers] of [[0, [1]], [1, [2]], [2, [3, 4, 5]]] as const) for (const tier of tiers) {
+        await tx.bidRate.deleteMany({ where: { siteId, sourceSlug: i.sourceSlug, tier, validFrom } });
+        await tx.bidRate.create({ data: { siteId, sourceSlug: i.sourceSlug, tier, validFrom, cpm: r.bids[k].toFixed(4), loadsPerVisit, visits: r.visits ? Math.round(r.visits[k]) : null } });
+      }
+    }
+    await tx.auditLog.create({ data: { entity: "BidRate", entityId: i.sourceSlug, field: "import", before: null, after: `${good.length} сайтов с ${i.validFrom}` } });
+  });
+  return { sites: good.length, errors: out };
 }
 export async function deleteBid(db: PrismaClient, id: string): Promise<void> {
   const prev = await db.bidRate.delete({ where: { id } });

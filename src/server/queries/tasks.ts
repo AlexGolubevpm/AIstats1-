@@ -51,3 +51,6 @@ export const tasksInWork = () => db.task.count({ where: { status: "IN_PROGRESS" 
 
 export const tasksOfHypothesis = (hypothesisId: string) =>
   db.task.findMany({ where: { hypothesisId }, orderBy: { createdAt: "asc" }, select: { id: true, title: true, status: true, assignee: true } });
+
+/** Titles of the cards still open: a finding of «Анализ» that is on the board says so instead of offering to add it again. */
+export const openTaskTitles = async (): Promise<Set<string>> => new Set((await db.task.findMany({ where: { status: { not: "DONE" } }, select: { title: true } })).map((t) => t.title));
