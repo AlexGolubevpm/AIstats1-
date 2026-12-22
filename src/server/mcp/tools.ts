@@ -3,6 +3,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 import type { Period } from "@/lib/period";
 import { db as appDb } from "@/server/db";
+import { analyse } from "@/server/queries/analysis";
 import { bundleSiteIds } from "@/server/queries/common";
 import { dealsList } from "@/server/queries/deals";
 import { monthsForecast } from "@/server/queries/forecast";
@@ -139,11 +140,27 @@ export async function getDeals(a: { status?: string; advertiser?: string; date_f
   }));
 }
 
+/** «Анализ» (ADR 0033) as the page shows it: totals, bundles, sites, formats with target prices, bids and the findings, $ a day. */
+export async function getAnalysis(a: { bundle?: string; site?: string }) {
+  const r = await analyse(), ids = a.site ? [await siteId(a.site)] : a.bundle ? await bundleSites(a.bundle) : null;
+  const sites = ids ? r.sites.filter((x) => ids.includes(x.id)) : r.sites, mine = new Set(sites.map((x) => x.id));
+  const c = (v: number | null, dp = 2) => (v == null ? null : Number(v.toFixed(dp)));
+  return {
+    from: r.from, to: r.to, unit: "USD per day", spend_not_loaded: r.noSpend, bids_loaded: !r.noBids,
+    total: { rotation: c(r.total.rotation), cost: c(r.total.cost), net: c(r.total.net), fix_deals: c(r.total.deals), possible_gain: c(r.total.gain), losing_sites: r.total.losing },
+    bundles: r.bundles.filter((b) => !a.bundle || b.slug === a.bundle).map((b) => ({ bundle: b.slug, sites: b.sites, losing: b.losing, rotation: c(b.rotation), cost: c(b.cost), net: c(b.net), fix_deals: c(b.deals), possible_gain: c(b.gain) })),
+    sites: sites.map((x) => ({ site: x.domain, rotation: c(x.rotation), cost: c(x.cost), cost_assumed: x.costAssumed, net: c(x.net), fix_deals: c(x.deals), possible_gain: c(x.gain),
+      bids: x.bids.map((b) => ({ level: b.level, visits: Math.round(b.visits), earns_per_1000: c(b.value), bid: c(b.bid), set: c(b.next), move: b.move, why: b.why, effect: c(b.effect) })) })),
+    formats: r.formats.filter((f) => !a.bundle || f.bundle === a.bundle).map((f) => ({ bundle: f.bundle, format: f.format, revenue: c(f.revenue), week_over_week_pct: c(f.delta, 1), sagged_by: f.cause, cpm: c(f.cpm, 4), target_cpm: c(f.target, 4), paid_on: f.targetSites, possible_gain: c(f.gain) })),
+    findings: r.findings.filter((f) => mine.has(f.siteId)).map((f) => ({ kind: f.kind, site: f.domain, format: f.format, zones: f.zones, title: f.title, why: f.why, action: f.action, now: c(f.now, 4), target: c(f.target, 4), unit: f.unit, gain: c(f.gain) })),
+  };
+}
+
 export async function getHypotheses(a: { status?: string; bundle?: string; site?: string; scope?: string }) {
   const siteIds = a.site ? [await siteId(a.site)] : a.bundle ? await bundleSites(a.bundle) : null;
   const bundle = a.bundle ? await appDb.bundle.findUnique({ where: { slug: a.bundle } }) : null;
   const rows = await appDb.hypothesis.findMany({
-    where: { status: (a.status?.toUpperCase() as "PROPOSED") ?? "PROPOSED", ...(a.scope ? { scope: a.scope } : {}),
+    where: { status: a.status ? (a.status.toUpperCase() as "TESTING") : { in: ["TESTING", "ACCEPTED"] }, ...(a.scope ? { scope: a.scope } : {}),
       ...(siteIds ? { OR: [{ siteId: { in: siteIds } }, ...(bundle ? [{ bundleId: bundle.id }] : [])] } : {}) },
     include: { site: { select: { domain: true } }, bundle: { select: { title: true } } },
     orderBy: [{ level: "desc" }, { impactMonth: { sort: "desc", nulls: "last" } }],

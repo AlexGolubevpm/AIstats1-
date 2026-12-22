@@ -4,7 +4,7 @@ import { login } from "./helpers";
 // Phone layout: the sidebar is a drawer behind a top bar, nothing overflows the viewport sideways.
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-const PAGES = ["/overview", "/finance", "/forecast", "/sites", "/geo", "/buying", "/deals", "/deals?tab=payments", "/inventory", "/alerts", "/hypotheses", "/settings/sites", "/settings/bundles", "/settings/networks", "/settings/costs", "/settings/integrations", "/settings/access", "/settings/landing", "/leads"];
+const PAGES = ["/overview", "/finance", "/forecast", "/sites", "/geo", "/buying", "/deals", "/deals?tab=payments", "/inventory", "/alerts", "/analysis", "/hypotheses", "/settings/sites", "/settings/bundles", "/settings/networks", "/settings/costs", "/settings/integrations", "/settings/access", "/settings/landing", "/leads"];
 
 test("mobile: drawer menu, no horizontal overflow on every page", async ({ page }) => {
   await login(page, "/sites");

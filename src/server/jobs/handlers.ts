@@ -18,7 +18,7 @@ import { DEFAULT_PLAN, corePlan, planCost, readPlan, type AsgPlan } from "@/serv
 import { recalcCosts, revshareCosts } from "@/server/services/costs";
 import { matchZonesToPlacements } from "@/server/services/inventory";
 import { closeRenewedDeals, forecastDeals } from "@/server/services/deals";
-import { generateHypotheses } from "@/server/services/hypotheses";
+import { retireSystemProposals } from "@/server/services/hypotheses";
 import { ensureFreshToken, metrikaToken } from "@/server/services/metrika-connection";
 import { digestTick } from "@/server/services/telegram";
 import { slackTick } from "@/server/services/slack";
@@ -156,8 +156,8 @@ export async function runJob(name: JobName, ctx: JobContext, data: JobData = {})
     await closeRenewedDeals(db, todayOf(ctx)); // before the alerts: a renewed deal does not ask to be renewed
     const deals = await forecastDeals(db, w.from, w.to);
     const alerts = await evaluateAlerts({ db, asOf: todayOf(ctx), configuredSources: await configuredSources(db, cfg) });
-    const hyp = await generateHypotheses(db, todayOf(ctx)); // after the alerts: they feed the proposals
-    return { rows: costs + deals + alerts.active + hyp.created + hyp.refreshed };
+    await retireSystemProposals(db);
+    return { rows: costs + deals + alerts.active };
   });
 }
 

@@ -5,7 +5,6 @@ import { Section } from "@/components/ui/card";
 import { Select } from "@/components/ui/input";
 import { fmtDate, fmtMoney } from "@/lib/format";
 import { db } from "@/server/db";
-import { ToHypothesisButton } from "../hypotheses/client";
 import { SnoozeButton } from "./snooze";
 
 const RULE_LABEL: Record<string, string> = {
@@ -30,9 +29,6 @@ export default async function Alerts({ searchParams }: { searchParams: Promise<R
   // Ingest down has no price but blocks every other number: it goes first inside its level.
   alerts.sort((a, b) => Number(b.rule === "ingest_down") - Number(a.rule === "ingest_down"));
   const bundles = await db.bundle.findMany({ orderBy: { title: "asc" } });
-  // Alerts that already live on /hypotheses (the nightly run creates them; the button is for "now").
-  const inHypotheses = new Set((await db.hypothesis.findMany({ where: { status: { in: ["PROPOSED", "ACCEPTED"] }, ruleKey: { in: [...new Set(alerts.map((a) => a.rule))] } }, select: { ruleKey: true, objectKey: true } }))
-    .map((h) => `${h.ruleKey}|${h.objectKey}`));
   const groups = [["CRITICAL", "Критичные"], ["WARNING", "Предупреждения"]] as const;
   const days = (a: Date, b: Date) => Math.max(1, Math.round((b.getTime() - a.getTime()) / 86_400_000) + 1);
   return (
@@ -64,7 +60,7 @@ export default async function Alerts({ searchParams }: { searchParams: Promise<R
                         meta={<>с {fmtDate(a.firstSeenAt)} · {days(a.firstSeenAt, a.lastSeenAt)} дн. подряд
                           {Number(a.moneyAtRisk) > 0 && <> · под риском {fmtMoney(Number(a.moneyAtRisk))}{Boolean((a.payload as Record<string, unknown> | null)?.estimate) && " (оценка)"}</>}{snoozed && <> · скрыт до {fmtDate(a.snoozedUntil)}</>}</>} />
                     </div>
-                    <div className="flex shrink-0 items-center gap-1 pl-12 pb-1 sm:pl-0 sm:pt-2.5 sm:pb-0"><ToHypothesisButton alertId={a.id} exists={inHypotheses.has(`${a.rule}|${a.entityKey}`)} /><SnoozeButton id={a.id} snoozed={snoozed} /></div>
+                    <div className="flex shrink-0 items-center gap-1 pl-12 pb-1 sm:pl-0 sm:pt-2.5 sm:pb-0"><SnoozeButton id={a.id} snoozed={snoozed} /></div>
                   </li>
                 );
               };

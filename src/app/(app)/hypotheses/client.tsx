@@ -1,13 +1,12 @@
 "use client";
-import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { ActionForm, FormField } from "@/components/forms/action-form";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Sheet } from "@/components/ui/sheet";
 import { FORMAT_LABEL } from "@/components/pages/columns";
 import { taskFromHypothesisAction } from "@/server/actions/tasks";
-import { createHypothesisAction, hypothesisFromAlertAction, hypothesisStatusAction, ownHypothesisStatusAction, updateHypothesisAction } from "@/server/actions/hypotheses";
+import { createHypothesisAction, hypothesisStatusAction, ownHypothesisStatusAction, updateHypothesisAction } from "@/server/actions/hypotheses";
 import { METRIC_LABEL, METRICS, OWN_STATUS_LABEL, OWN_STATUSES } from "@/server/domain/hypotheses";
 
 export interface SiteOption { id: string; domain: string; bundleIds: string[] }
@@ -113,13 +112,6 @@ export function HypothesisActions({ id, status }: { id: string; status: string }
       {(status === "DONE" || status === "REJECTED") && quick("PROPOSED", "Вернуть", "ghost")}
     </div>
   );
-}
-
-/** On /alerts: the alert becomes a hypothesis right away (the nightly run would do it too). */
-export function ToHypothesisButton({ alertId, exists }: { alertId: string; exists: boolean }) {
-  const [pending, start] = useTransition();
-  if (exists) return <Link href="/hypotheses" className="text-xs text-accent hover:underline">в гипотезах</Link>;
-  return <Button size="sm" variant="ghost" disabled={pending} onClick={() => start(() => hypothesisFromAlertAction(alertId))}>В гипотезу</Button>;
 }
 
 /** «Создать задачу» on a hypothesis page: a card in the board's «Бэклог» with the hypothesis's site, format, effect and what it moves. */

@@ -373,17 +373,37 @@ test("month chain: pick a month, edit its rotation and a deal, the next month st
   await expect(page.getByText("Месяц как прошлый")).toBeVisible();
 });
 
-test("hypotheses: system proposals and ours apart, scope chips, own statuses Тест · В работе · Готово, the hypothesis page edits it; old /recommendations links redirect", async ({ page }) => {
+test("analysis: old /recommendations links open it; totals, bundles, sites, formats and the map are there; a finding becomes a task; bids are loaded from a table", async ({ page }) => {
   await login(page, "/recommendations");
-  await expect(page).toHaveURL(/\/hypotheses/);
-  await expect(page.getByRole("heading", { name: "Гипотезы", exact: true }).first()).toBeVisible();
-  // The worker is not running in E2E: the nightly generation is replaced by the alerts/derive job the demo seed ran; proposals exist either way.
-  await expect(page.locator("li[data-scope]").first()).toBeVisible();
-  await page.locator("a[href*='scope=format']").first().click();
-  await expect(page).toHaveURL(/scope=format/);
-  await expect(page.locator("li[data-scope]:not([data-scope=format])")).toHaveCount(0);
-  // Two lists: system proposals and ours. A new own hypothesis lands in «Наши» on «Тест», never among the proposals.
-  await expect(page.locator("a[data-kind=system]")).toHaveClass(/border-accent/);
+  await expect(page).toHaveURL(/\/analysis/);
+  await expect(page.getByRole("heading", { name: "Анализ", exact: true })).toBeVisible();
+  await expect(page.getByTestId("analysis-kpi")).toContainText("Ротация минус закупка");
+  for (const id of ["analysis-bundles", "analysis-sites", "analysis-formats", "analysis-map"]) await expect(page.getByTestId(id).locator("tbody tr").first()).toBeVisible();
+  // One bundle: its sites only, the bundles table goes.
+  const all = await page.getByTestId("analysis-sites").locator("tbody tr").count();
+  await page.locator("a[data-bundle]").first().click();
+  await expect(page).toHaveURL(/bundle=/);
+  await expect(page.getByTestId("analysis-bundles")).toHaveCount(0);
+  expect(await page.getByTestId("analysis-sites").locator("tbody tr").count()).toBeLessThan(all);
+  // The dearest finding goes to the board and says so.
+  await page.goto("/analysis");
+  const first = page.getByTestId("findings").locator("li").first(), key = await first.getAttribute("data-finding");
+  await first.getByRole("button", { name: "В задачу" }).click();
+  await expect(page.getByText("Задача добавлена")).toBeVisible();
+  await expect(page.locator(`[data-finding="${key}"]`).getByRole("link", { name: "в задачах" })).toBeVisible();
+  // Bids of the cabinet, pasted: an unknown site is named, the known one is saved and shows on «Окупаемость закупки».
+  await page.getByRole("button", { name: "Загрузить ставки" }).click();
+  await page.locator("input[name=validFrom]").fill(new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10)); // «Окупаемость закупки» shows the bids in force by yesterday
+  await page.locator("textarea[name=text]").fill("domain;hq;mq;lq\njapan-tube.demo;0,80;0,80;0,50\nnobody.demo;1;1;1");
+  await page.getByRole("button", { name: "Сохранить ставки" }).click();
+  await expect(page.getByText(/Ставки сохранены, сайтов: 1.*nobody\.demo/)).toBeVisible();
+  await page.goto("/buying");
+  await expect(page.getByTestId("buying-bids-block")).toContainText("(5)");
+});
+
+test("hypotheses: ours only, own statuses Тест · В работе · Готово, the hypothesis page edits it", async ({ page }) => {
+  await login(page, "/hypotheses");
+  await expect(page.getByRole("heading", { name: "Наши гипотезы", exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Новая гипотеза" }).click();
   await page.locator("select[name=siteId]").selectOption({ label: "japan-tube.demo" });
   await page.locator("input[name=title]").fill("E2E: поднять флор баннеров");
@@ -391,9 +411,6 @@ test("hypotheses: system proposals and ours apart, scope chips, own statuses Т�
   await page.locator("input[name=impactMonth]").fill("150");
   await page.getByRole("button", { name: "Добавить" }).click();
   await expect(page.getByText(/Гипотеза добавлена/)).toBeVisible();
-  await expect(page.locator("li[data-scope]", { hasText: "E2E: поднять флор баннеров" })).toHaveCount(0); // not a system proposal
-  await page.locator("a[data-kind=own]").click();
-  await expect(page).toHaveURL(/tab=mine/);
   const own = page.locator("li[data-scope]", { hasText: "E2E: поднять флор баннеров" });
   await expect(own.locator("[data-own-status=TESTING]")).toHaveText("Тест");
   // Status in one click: «В работе», then it is under the «В работе» tab of ours.
@@ -420,26 +437,19 @@ test("hypotheses: system proposals and ours apart, scope chips, own statuses Т�
   await expect(page.getByTestId("hypothesis-status")).toHaveText("Готово");
 });
 
-test("hypotheses: evidence line, «По сайтам» groups the list by domain, «Топ-10 сайтов» narrows it; a site page shows its alerts with an action and its hypotheses", async ({ page }) => {
-  await login(page, "/hypotheses?tab=proposed");
-  await expect(page.locator("li[data-scope]").first()).toBeVisible();
-  await expect(page.locator("[data-evidence]").first()).toBeVisible(); // rules keep their numbers; the card shows them
-  await page.locator("a[data-chip=group]").click();
-  await expect(page).toHaveURL(/group=site/);
-  await expect(page.locator("h3[data-group]").first()).toBeVisible();
-  await page.locator("a[data-chip=top]").click();
-  await expect(page).toHaveURL(/top=10/);
-  await expect(page.getByText("Ошибка")).toHaveCount(0);
-  // From an alert to its site: the site page repeats the alert with its action and the «Принято к сведению» button.
-  await page.goto("/alerts");
+test("a site page shows its alerts with an action and its part of the analysis; the overview — the dearest findings", async ({ page }) => {
+  await login(page, "/alerts");
   const link = page.locator("a[href^='/sites/']").first();
   await expect(link).toBeVisible();
   await link.click();
   await expect(page).toHaveURL(/\/sites\//);
   await expect(page.getByTestId("site-alerts")).toBeVisible();
   await expect(page.getByTestId("site-alerts").getByRole("button", { name: "Принято к сведению" }).first()).toBeVisible();
-  await expect(page.getByTestId("site-hypotheses")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Все гипотезы сайта →" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Анализ · \d+$/ })).toBeVisible();
+  await page.goto("/overview");
+  await expect(page.getByRole("heading", { name: "Проблемные зоны" })).toBeVisible();
+  await page.getByRole("link", { name: "Весь анализ →" }).click();
+  await expect(page).toHaveURL(/\/analysis/);
 });
 
 test("integrations: the backfill block shows the window, queues the job and reports progress", async ({ page }) => {

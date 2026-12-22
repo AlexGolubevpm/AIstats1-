@@ -6,7 +6,7 @@ import * as m from "@/lib/metrics";
 import { previousPeriod } from "@/lib/period";
 import { D, costCoverage, iso, type Scope } from "./common";
 import { addDays } from "@/lib/period";
-import { median } from "@/server/domain/hypotheses";
+import { median } from "@/server/domain/analysis";
 import { FILTER_IGNORED_KEY } from "@/server/ingest/adspyglass/ingest";
 
 type Raw = Record<string, unknown>;

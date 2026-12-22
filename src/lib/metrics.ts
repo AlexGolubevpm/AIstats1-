@@ -68,3 +68,15 @@ export function discrepancyLevel(value: Num): DiscrepancyLevel {
 
 /** The price of 1000 page loads of a source bought at a CPM bid per 1000 visits: a visit makes `loadsPerVisit` loads. */
 export const bidCostPer1kLoads = (cpm: number, loadsPerVisit: number): Num => ratio(cpm, loadsPerVisit);
+
+// ---------- «Анализ» (ADR 0033, docs/product/06-metrics.md#analysis) ----------
+
+/** Money between two prices of the same volume, $: volume / 1000 × (to − from). Volume is impressions, loads or visits; prices are $ per 1000 of it. */
+export const gapMoney = (volume: number, from: number, to: number): number => (volume / 1000) * (to - from);
+/** How traffic answers a bid: volume ∝ bid ^ BID_ELASTICITY. At 2 a bid 10% lower brings about 20% fewer visits. */
+export const BID_ELASTICITY = 2;
+/** Share of today's visits left at the new bid. */
+export const bidVolume = (bid: number, next: number): number => (bid > 0 ? (next / bid) ** BID_ELASTICITY : 1);
+/** What a new bid changes a day, $: (value − next) on the visits that stay minus (value − bid) on today's. `value` — what 1000 visits earn. */
+export const bidEffect = (visits: number, value: number, bid: number, next: number): number =>
+  gapMoney(visits * bidVolume(bid, next), next, value) - gapMoney(visits, bid, value);
